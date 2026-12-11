@@ -556,7 +556,7 @@ private func _internal_requestStarsSubscriptions(account: Account, peerId: Engin
 
 // DogGram-only: read the demo Stars balance the user set in the DuckGram panel (stored as JSON in
 // UserDefaults). Returns nil when unset or left at the default sentinel, so a normal account is untouched.
-private func dogGramDemoBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
+func dogGramDemoBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
     guard let sandbox = DogGramSandbox.load(accountId: accountId) else {
         return nil
     }
@@ -575,7 +575,7 @@ private func dogGramDemoBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
 
 // DogGram-only: subtract `amount` from the demo Stars balance in the DuckGram panel settings (used when a
 // visual gift is "paid for" with the demo balance instead of real Telegram Stars).
-private func dogGramDeductDemoStars(accountId: Int64, amount: Int64) {
+func dogGramDeductDemoStars(accountId: Int64, amount: Int64) {
     let key = "DogGram.VisualSettings.v1.\(accountId)"
     guard amount > 0,
           let data = UserDefaults.standard.data(forKey: key),

@@ -2419,6 +2419,12 @@ private final class ProfileGiftsContextImpl {
         self.filteredGifts.removeAll(where: { $0.reference == reference })
         self.pushState()
         
+        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
+            // DogGram sandbox: the gift has already left the local collection above, so the transfer is
+            // visually complete. No real transfer and no real Stars are spent.
+            return .complete()
+        }
+        
         return _internal_transferStarGift(account: self.account, prepaid: prepaid, reference: reference, peerId: peerId)
     }
     
@@ -2465,6 +2471,53 @@ private final class ProfileGiftsContextImpl {
             }
         }
                 
+        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
+            if let paid = price ?? listingPrice, paid.currency == .stars {
+                dogGramDeductDemoStars(accountId: self.account.peerId.toInt64(), amount: paid.amount.value)
+            }
+            let timestamp = Int32(Date().timeIntervalSince1970)
+            // Looking the gift up by slug is a plain read, so it works without paying for it.
+            return _internal_getUniqueStarGift(account: self.account, slug: slug)
+            |> map { gift -> StarGift.UniqueGift? in
+                return gift
+            }
+            |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
+                return .single(nil)
+            }
+            |> castError(BuyStarGiftError.self)
+            |> mapToSignal { [weak self] uniqueGift -> Signal<Never, BuyStarGiftError> in
+                guard let self, let uniqueGift else {
+                    return .complete()
+                }
+                self.insertStarGifts(gifts: [ProfileGiftsContext.State.StarGift(
+                    gift: .unique(uniqueGift),
+                    reference: .slug(slug: slug),
+                    fromPeer: nil,
+                    date: timestamp,
+                    text: text,
+                    entities: entities,
+                    nameHidden: hideName,
+                    savedToProfile: true,
+                    pinnedToTop: false,
+                    convertStars: nil,
+                    canUpgrade: false,
+                    canExportDate: nil,
+                    upgradeStars: nil,
+                    transferStars: nil,
+                    canTransferDate: nil,
+                    canResaleDate: nil,
+                    collectionIds: nil,
+                    prepaidUpgradeHash: nil,
+                    upgradeSeparate: false,
+                    dropOriginalDetailsStars: nil,
+                    number: nil,
+                    isRefunded: false,
+                    canCraftAt: nil
+                )])
+                return .complete()
+            }
+        }
+        
         return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price ?? listingPrice, hideName: hideName, text: text, entities: entities)
         |> afterCompleted { [weak self] in
             guard let self else {

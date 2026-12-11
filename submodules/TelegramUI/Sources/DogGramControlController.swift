@@ -79,6 +79,7 @@ private final class DogGramControlView: UIView {
     // DogGram: open Telegram's real gift/NFT sending flow for `recipient` (username). nftOnly opens
     // the collectibles (NFT) picker directly; otherwise the full gift picker.
     var onOpenGiftFlow: ((_ recipient: String, _ nftOnly: Bool) -> Void)?
+    var onOpenWallet: ((_ ton: Bool) -> Void)?
     private let accountId: Int64
     private var settings: DogGramVisualSettings
     private var page = "control"
@@ -203,7 +204,7 @@ private final class DogGramControlView: UIView {
                 self.saveSettings()
                 self.render()
             }
-        case "gramCard": self.onNotice?("Демо-карточка GRAM. Средства не списываются, карта не выпускается.")
+        case "gramCard": self.onOpenWallet?(true)
         case "addUsername":
             self.onDualInputRequested?("NFT-юзернейм", ("Имя", "duck"), ("Цена TON", "25")) { [weak self] name, price in
                 guard let self else {
@@ -507,6 +508,16 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
         self.sandboxDisposable.set(applyDogGramSandboxToAccountPeer(account: self.dogGramContext.account).startStrict())
     }
 
+    // Opens the app's own Stars / GRAM wallet, which now shows the balance set in the panel.
+    private func openWallet(ton: Bool) {
+        let context = self.dogGramContext
+        guard let walletContext = ton ? context.tonContext : context.starsContext else {
+            self.panelView?.onNotice?(ton ? "Кошелёк GRAM пока недоступен." : "Кошелёк звёзд пока недоступен.")
+            return
+        }
+        self.push(context.sharedContext.makeStarsTransactionsScreen(context: context, starsContext: walletContext))
+    }
+
     private func openGiftFlow(recipient: String, nftOnly: Bool) {
         let username = recipient.hasPrefix("@") ? String(recipient.dropFirst()) : recipient
         let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -559,6 +570,9 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
         }
         panel.onOpenGiftFlow = { [weak self] recipient, nftOnly in
             self?.openGiftFlow(recipient: recipient, nftOnly: nftOnly)
+        }
+        panel.onOpenWallet = { [weak self] ton in
+            self?.openWallet(ton: ton)
         }
         panel.onInputRequested = { [weak self] title, value, completed in
             guard let self else {

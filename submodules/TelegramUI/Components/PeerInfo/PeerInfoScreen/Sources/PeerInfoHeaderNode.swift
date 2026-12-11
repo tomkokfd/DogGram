@@ -789,7 +789,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         if (self.isMyProfile || self.isSettings),
            let sandbox = DogGramSandbox.load(accountId: self.context.account.peerId.toInt64()),
            sandbox.verification == "Major" || sandbox.verification == "Hold" {
-            credibilityIcon = .dogGramBadge(sandbox.verification)
+            verifiedIcon = .dogGramBadge(sandbox.verification)
             dogGramShowsVerifiedBadge = true
         }
         
@@ -1260,6 +1260,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             case let .emojiStatus(emojiStatus):
                 emojiRegularStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: presentationData.theme.list.mediaPlaceholderColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
                 emojiExpandedStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: navigationContentsAccentColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
+            case let .dogGramBadge(kind):
+                let badgeImage = dogGramVerificationBadgeImage(kind)
+                emojiRegularStatusContent = .image(image: badgeImage, tintColor: nil)
+                emojiExpandedStatusContent = .image(image: badgeImage, tintColor: nil)
             default:
                 emojiRegularStatusContent = .none
                 emojiExpandedStatusContent = .none
