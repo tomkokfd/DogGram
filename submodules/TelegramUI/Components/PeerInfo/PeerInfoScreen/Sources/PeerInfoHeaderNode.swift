@@ -782,31 +782,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
 
-        // DogGram-only visual badge: it uses Telegram's native premium/checkmark rendering,
-        // but does not change the account's real Telegram premium or verification state.
+        // DogGram-only: "Major" and "Hold" are not Telegram verification tiers, so they are drawn as a
+        // local badge. Premium and the blue check come from the account's own flags, which the sandbox
+        // writes onto the stored user, so they need no override here.
         var dogGramShowsVerifiedBadge = false
-        var dogGramShowsPremiumBadge = false
         if (self.isMyProfile || self.isSettings),
-           let settingsData = UserDefaults.standard.data(forKey: "DogGram.VisualSettings.v1.\(self.context.account.peerId.toInt64())"),
-           let settingsObject = try? JSONSerialization.jsonObject(with: settingsData),
-           let settings = settingsObject as? [String: Any] {
-            let premiumDemo = settings["premiumDemo"] as? Bool == true
-            let checkDemo = settings["checkDemo"] as? Bool == true
-            let verification = settings["verification"] as? String ?? "Выключена"
-            if premiumDemo && credibilityIcon == .none {
-                credibilityIcon = .premium
-                dogGramShowsPremiumBadge = true
-            }
-            if verification == "Major" || verification == "Hold" {
-                // Local DogGram verification badge: Major → crown, Hold → shield.
-                credibilityIcon = .dogGramBadge(verification)
-                dogGramShowsVerifiedBadge = true
-                dogGramShowsPremiumBadge = false
-            } else if checkDemo {
-                credibilityIcon = .verified
-                dogGramShowsVerifiedBadge = true
-                dogGramShowsPremiumBadge = false
-            }
+           let sandbox = DogGramSandbox.load(accountId: self.context.account.peerId.toInt64()),
+           sandbox.verification == "Major" || sandbox.verification == "Hold" {
+            credibilityIcon = .dogGramBadge(sandbox.verification)
+            dogGramShowsVerifiedBadge = true
         }
         
         var isForum = false
@@ -1349,7 +1333,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let subtitleAttributes: MultiScaleTextState.Attributes
         var subtitleIsButton: Bool = false
         var panelSubtitleString: (text: String, attributes: MultiScaleTextState.Attributes)?
-        var usernameString: (text: String, attributes: MultiScaleTextState.Attributes)
+        let usernameString: (text: String, attributes: MultiScaleTextState.Attributes)
         if let peer = peer {
             isPremium = peer.isPremium
             isVerified = peer.isVerified
@@ -1357,9 +1341,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         if dogGramShowsVerifiedBadge {
             isVerified = true
-        }
-        if dogGramShowsPremiumBadge {
-            isPremium = true
         }
         
         let titleShadowColor: UIColor? = nil
@@ -1523,71 +1504,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             usernameString = ("", MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white))
         }
 
-        if (self.isMyProfile || self.isSettings),
-           let settingsData = UserDefaults.standard.data(forKey: "DogGram.VisualSettings.v1.\(self.context.account.peerId.toInt64())"),
-           let settingsObject = try? JSONSerialization.jsonObject(with: settingsData),
-           let settings = settingsObject as? [String: Any] {
-            var demoMarkers: [String] = []
-            if let stars = settings["stars"] as? String, stars != "33408112" {
-                demoMarkers.append("⭐️ \(stars) · Demo")
-            }
-            if let gram = settings["gram"] as? String, gram != "381.82" {
-                demoMarkers.append("GRAM \(gram) · Demo")
-            }
-            if settings["premiumDemo"] as? Bool == true {
-                demoMarkers.append("Premium · Demo")
-            }
-            if settings["checkDemo"] as? Bool == true {
-                demoMarkers.append("Галочка · Demo")
-            }
-            // Major/Hold are shown as a badge next to the name (not as subtitle text).
-            if let verification = settings["verification"] as? String, verification != "Выключена", verification != "Major", verification != "Hold" {
-                demoMarkers.append("\(verification) · Demo")
-            }
-            if let level = settings["level"] as? String, level != "Обычный" {
-                demoMarkers.append("Уровень \(level) · Demo")
-            }
-            if let displayNumber = settings["displayNumber"] as? String, displayNumber != "+888" {
-                demoMarkers.append(displayNumber)
-            }
-            if let profileColor = settings["profileColor"] as? String, profileColor != "Синий" {
-                demoMarkers.append("Цвет \(profileColor) · Demo")
-            }
-            if let profileTheme = settings["profileTheme"] as? String, profileTheme != "Тёмная" {
-                demoMarkers.append("Тема \(profileTheme) · Demo")
-            }
-            if let profileBackground = settings["profileBackground"] as? String, profileBackground != "Не задан" {
-                demoMarkers.append("Фон · Demo")
-            }
-            if let workingHours = settings["workingHours"] as? String, workingHours != "Не заданы" {
-                demoMarkers.append("Часы \(workingHours) · Demo")
-            }
-            if let address = settings["address"] as? String, address != "Не задан" {
-                demoMarkers.append("Адрес \(address) · Demo")
-            }
-            if let usernames = settings["usernames"] as? [[String: Any]], !usernames.isEmpty {
-                let names = usernames.compactMap { ($0["name"] as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                if let firstName = names.first {
-                    // Show the first NFT username in the dedicated username node (like a real @username).
-                    usernameString = ("@\(firstName)", usernameString.attributes)
-                    if names.count > 1 {
-                        let extra = names.dropFirst().prefix(3).map { "@\($0)" }.joined(separator: ", ")
-                        demoMarkers.append("ещё: \(extra)" + (names.count > 4 ? " +\(names.count - 4)" : ""))
-                    }
-                }
-            }
-            if let gifts = settings["gifts"] as? [String], !gifts.isEmpty {
-                demoMarkers.append("Подарки DogGram ×\(gifts.count) · Demo")
-            }
-            if !demoMarkers.isEmpty {
-                let currentSubtitle = subtitleStringText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let visualLabel = "Dog Gram Visual · DEMO: \(demoMarkers.joined(separator: " · "))"
-                subtitleStringText = currentSubtitle.isEmpty ? visualLabel : "\(currentSubtitle) · \(visualLabel)"
-                subtitleAttributedText = nil
-                subtitleIsButton = false
-            }
-        }
-        
         let textSideInset: CGFloat = 36.0
         let expandedAvatarHeight: CGFloat = expandedAvatarListSize.height
         

@@ -111,6 +111,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         super.init(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: self.presentationData.theme))
         
+        // DogGram: re-apply the panel's values to the account's own profile record on launch, since a
+        // server refresh of the user can overwrite them between sessions.
+        let _ = applyDogGramSandboxToAccountPeer(account: context.account).startStandalone()
+        
         self.presentationDataDisposable = (context.sharedContext.presentationData
         |> deliverOnMainQueue).startStrict(next: { [weak self] presentationData in
             if let strongSelf = self {

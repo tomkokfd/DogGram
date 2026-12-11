@@ -478,16 +478,33 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
     private let accountId: Int64
     private let dogGramContext: AccountContext
     private let sendGiftDisposable = MetaDisposable()
+    private let sandboxDisposable = MetaDisposable()
+    private var sandboxObserver: NSObjectProtocol?
 
     public init(context: AccountContext) {
         self.accountId = context.account.peerId.toInt64()
         self.dogGramContext = context
         super.init(context: context, navigationBarPresentationData: nil)
         self.title = "DuckGram"
+
+        // Whatever the panel stores has to land on the account's own profile record, or it would only
+        // ever exist inside the panel. Apply it now and again after every edit.
+        self.applySandbox()
+        self.sandboxObserver = NotificationCenter.default.addObserver(forName: Notification.Name("DogGramVisualSettingsDidChange"), object: nil, queue: .main) { [weak self] _ in
+            self?.applySandbox()
+        }
     }
 
     deinit {
         self.sendGiftDisposable.dispose()
+        self.sandboxDisposable.dispose()
+        if let sandboxObserver = self.sandboxObserver {
+            NotificationCenter.default.removeObserver(sandboxObserver)
+        }
+    }
+
+    private func applySandbox() {
+        self.sandboxDisposable.set(applyDogGramSandboxToAccountPeer(account: self.dogGramContext.account).startStrict())
     }
 
     private func openGiftFlow(recipient: String, nftOnly: Bool) {

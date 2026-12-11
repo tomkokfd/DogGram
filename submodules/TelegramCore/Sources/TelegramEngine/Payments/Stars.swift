@@ -556,15 +556,21 @@ private func _internal_requestStarsSubscriptions(account: Account, peerId: Engin
 
 // DogGram-only: read the demo Stars balance the user set in the DuckGram panel (stored as JSON in
 // UserDefaults). Returns nil when unset or left at the default sentinel, so a normal account is untouched.
-private func dogGramDemoStarsBalance(accountId: Int64) -> StarsAmount? {
-    guard let data = UserDefaults.standard.data(forKey: "DogGram.VisualSettings.v1.\(accountId)"),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let starsString = object["stars"] as? String,
-          starsString != "33408112",
-          let value = Int64(starsString.trimmingCharacters(in: .whitespaces)) else {
+private func dogGramDemoBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
+    guard let sandbox = DogGramSandbox.load(accountId: accountId) else {
         return nil
     }
-    return StarsAmount(value: value, nanos: 0)
+    if ton {
+        // The panel's GRAM balance drives the TON wallet.
+        guard sandbox.hasGram else {
+            return nil
+        }
+        return StarsAmount(value: sandbox.gramValue, nanos: sandbox.gramNanos)
+    }
+    guard let stars = sandbox.starsBalance else {
+        return nil
+    }
+    return StarsAmount(value: stars, nanos: 0)
 }
 
 // DogGram-only: subtract `amount` from the demo Stars balance in the DuckGram panel settings (used when a
@@ -575,7 +581,6 @@ private func dogGramDeductDemoStars(accountId: Int64, amount: Int64) {
           let data = UserDefaults.standard.data(forKey: key),
           var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let starsString = object["stars"] as? String,
-          starsString != "33408112",
           let current = Int64(starsString.trimmingCharacters(in: .whitespaces)) else {
         return
     }
@@ -609,6 +614,14 @@ private final class StarsContextImpl {
         
         self._state = nil
         self._statePromise.set(.single(nil))
+        
+        // DogGram: publish the panel's balance at once, so it shows without waiting for (or depending on)
+        // a successful server response. updateState keeps re-applying it on every later refresh.
+        if let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: ton) {
+            let seededState = StarsContext.State(flags: [], balance: demoBalance, subscriptions: [], canLoadMoreSubscriptions: false, transactions: [], canLoadMoreTransactions: false, isLoading: false)
+            self._state = seededState
+            self._statePromise.set(.single(seededState))
+        }
         
         self.load(force: true)
         
@@ -659,7 +672,7 @@ private final class StarsContextImpl {
         guard !self.ton else {
             return nil
         }
-        return dogGramDemoStarsBalance(accountId: self.peerId.toInt64())
+        return dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: false)
     }
 
     // DogGram-only: subtract a visual-gift price from the demo Stars balance and refresh the displayed balance.
@@ -694,7 +707,7 @@ private final class StarsContextImpl {
         var state = state
         // DogGram-only local demo balance: if the user set a demo Stars balance in the DuckGram panel,
         // force the account's own Stars wallet to show it on every real screen, surviving server reloads.
-        if !self.ton, let demoBalance = dogGramDemoStarsBalance(accountId: self.peerId.toInt64()) {
+        if let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: self.ton) {
             state = StarsContext.State(flags: state.flags, balance: demoBalance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading)
         }
         self._state = state

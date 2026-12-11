@@ -1923,3 +1923,135 @@ public func _internal_decodeStoredChatInterfaceState(state: StoredPeerChatInterf
         synchronizeableInputState: internalState.synchronizeableInputState
     )
 }
+
+// MARK: - DogGram sandbox
+
+/// DogGram-only. The DuckGram panel stores its values as JSON in UserDefaults. This is the single
+/// reader for them, shared by every place that has to behave as if those values were real: the Stars
+/// and TON balances, and the account's own profile record (collectible usernames, Premium, verified).
+///
+/// `load` returns nil when the panel has never been saved for this account, so an untouched account
+/// keeps its real Telegram state. Once the panel has been used, its values are authoritative — that is
+/// what makes the client a sandbox.
+public struct DogGramSandbox {
+    public let starsBalance: Int64?
+    public let gramValue: Int64
+    public let gramNanos: Int32
+    public let hasGram: Bool
+    public let usernames: [String]
+    public let isPremium: Bool
+    public let isVerified: Bool
+    /// "Major" / "Hold" / "Выключена". Not Telegram tiers: drawn as a local badge.
+    public let verification: String
+
+    public static func key(accountId: Int64) -> String {
+        return "DogGram.VisualSettings.v1.\(accountId)"
+    }
+
+    public static func load(accountId: Int64) -> DogGramSandbox? {
+        guard let data = UserDefaults.standard.data(forKey: DogGramSandbox.key(accountId: accountId)),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+
+        var starsBalance: Int64?
+        if let starsString = object["stars"] as? String,
+           let value = Int64(starsString.trimmingCharacters(in: .whitespaces)), value >= 0 {
+            starsBalance = value
+        }
+
+        var gramValue: Int64 = 0
+        var gramNanos: Int32 = 0
+        var hasGram = false
+        if let gramString = object["gram"] as? String {
+            let normalized = gramString.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+            if let total = Double(normalized), total >= 0.0 {
+                gramValue = Int64(total)
+                gramNanos = Int32(((total - Double(gramValue)) * 1e9).rounded())
+                hasGram = true
+            }
+        }
+
+        var usernames: [String] = []
+        if let rawUsernames = object["usernames"] as? [[String: Any]] {
+            for entry in rawUsernames {
+                guard let name = entry["name"] as? String else {
+                    continue
+                }
+                let trimmed = name.trimmingCharacters(in: CharacterSet(charactersIn: " @\t\n"))
+                if !trimmed.isEmpty && !usernames.contains(trimmed) {
+                    usernames.append(trimmed)
+                }
+            }
+        }
+
+        let isPremium = object["premiumDemo"] as? Bool == true
+        let verification = object["verification"] as? String ?? "Выключена"
+        let isVerified = (object["checkDemo"] as? Bool == true) || (verification != "Выключена")
+
+        return DogGramSandbox(
+            starsBalance: starsBalance,
+            gramValue: gramValue,
+            gramNanos: gramNanos,
+            hasGram: hasGram,
+            usernames: usernames,
+            isPremium: isPremium,
+            isVerified: isVerified,
+            verification: verification
+        )
+    }
+}
+
+/// DogGram-only. Writes the panel's values onto the account's own locally stored user record, so every
+/// real Telegram screen (profile, username rows, name badges) renders them with no per-screen patching.
+/// Nothing is sent to Telegram; this only changes the local database. It is idempotent and writes only
+/// when something actually differs, so it is safe to call repeatedly and from an observer.
+public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, NoError> {
+    return account.postbox.transaction { transaction -> Void in
+        guard let sandbox = DogGramSandbox.load(accountId: account.peerId.toInt64()) else {
+            return
+        }
+        guard let user = transaction.getPeer(account.peerId) as? TelegramUser else {
+            return
+        }
+
+        // Keep whatever the account really has, then append the panel's collectible usernames. Matching
+        // by name keeps this idempotent across restarts, when a previously applied one is indistinguishable
+        // from a real one.
+        var updatedUsernames = user.usernames.filter { !sandbox.usernames.contains($0.username) }
+        for name in sandbox.usernames {
+            updatedUsernames.append(TelegramPeerUsername(flags: [.isActive], username: name))
+        }
+
+        var updatedFlags = user.flags
+        if sandbox.isPremium {
+            updatedFlags.insert(.isPremium)
+        } else {
+            updatedFlags.remove(.isPremium)
+        }
+        if sandbox.isVerified {
+            updatedFlags.insert(.isVerified)
+        } else {
+            updatedFlags.remove(.isVerified)
+        }
+
+        // Only give the account a main username when it has none, so a real one is never hidden.
+        var updatedUser = user
+        if (updatedUser.username ?? "").isEmpty, let first = sandbox.usernames.first {
+            updatedUser = updatedUser.withUpdatedUsername(first)
+        }
+        if updatedUsernames != user.usernames {
+            updatedUser = updatedUser.withUpdatedUsernames(updatedUsernames)
+        }
+        if updatedFlags != user.flags {
+            updatedUser = updatedUser.withUpdatedFlags(updatedFlags)
+        }
+
+        if updatedUser !== user {
+            transaction.updatePeersInternal([updatedUser]) { _, updated in
+                return updated
+            }
+        }
+    }
+    |> ignoreValues
+}
