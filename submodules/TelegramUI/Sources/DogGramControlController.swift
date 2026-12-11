@@ -149,7 +149,12 @@ private final class DogGramControlView: UIView {
                 self.saveSettings()
                 self.render()
             }
-        case "level": self.settings.level = self.settings.level == "Обычный" ? "Пользовательский · Demo" : "Обычный"
+        case "level":
+            self.onInputRequested?("Уровень рейтинга", self.settings.level) { [weak self] value in
+                self?.settings.level = value
+                self?.saveSettings()
+                self?.render()
+            }
         case "number":
             self.onInputRequested?("Номер профиля", self.settings.displayNumber) { [weak self] value in
                 self?.settings.displayNumber = value
@@ -301,7 +306,7 @@ private final class DogGramControlView: UIView {
         case "profile":
             self.section([("Выбор профиля", "Мой профиль", "back"), ("Назад", "", "back")])
             self.section([("Telegram Premium", "", "premium"), ("Галочка Telegram", "", "check"), ("Верификация", self.settings.verification, "verification")])
-            self.section([("Добавить NFT-юзернейм", "", "nft"), ("Номер профиля", self.settings.displayNumber, "number"), ("Уровень", self.settings.level, "level"), ("Юзернеймы", "\(self.settings.usernames.count)", "nft")])
+            self.section([("Добавить NFT-юзернейм", "", "nft"), ("Номер профиля", self.settings.displayNumber, "number"), ("Уровень рейтинга", self.settings.level, "level"), ("Юзернеймы", "\(self.settings.usernames.count)", "nft")])
             self.section([("Цвета и фон профиля", "", "style"), ("Часы работы", self.settings.workingHours, "workingHours"), ("Адрес", self.settings.address, "address")])
         case "balances":
             self.section([("Выбор профиля", "Мой профиль", "back"), ("Назад", "", "back")])

@@ -1950,6 +1950,8 @@ public struct DogGramSandbox {
     /// Minutes from midnight, applied to every day of the week.
     public let workStartMinute: Int?
     public let workEndMinute: Int?
+    /// Telegram's star-rating level. nil leaves the real rating alone.
+    public let ratingLevel: Int32?
 
     public static func key(accountId: Int64) -> String {
         return "DogGram.VisualSettings.v1.\(accountId)"
@@ -2019,6 +2021,12 @@ public struct DogGramSandbox {
             address = value
         }
 
+        var ratingLevel: Int32?
+        if let levelString = (object["level"] as? String)?.trimmingCharacters(in: .whitespaces),
+           let parsed = Int32(levelString), parsed > 0 {
+            ratingLevel = parsed
+        }
+
         var workStartMinute: Int?
         var workEndMinute: Int?
         if let hours = (object["workingHours"] as? String)?.trimmingCharacters(in: .whitespaces), !hours.isEmpty, hours != "Не заданы" {
@@ -2053,7 +2061,8 @@ public struct DogGramSandbox {
             profileColor: profileColor,
             address: address,
             workStartMinute: workStartMinute,
-            workEndMinute: workEndMinute
+            workEndMinute: workEndMinute,
+            ratingLevel: ratingLevel
         )
     }
 }
@@ -2126,7 +2135,7 @@ public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, 
 
         // The address and working hours are Telegram's own business fields, which live in the cached
         // user data rather than on the peer.
-        if sandbox.address != nil || sandbox.workStartMinute != nil {
+        if sandbox.address != nil || sandbox.workStartMinute != nil || sandbox.ratingLevel != nil || sandbox.hasGram {
             transaction.updatePeerCachedData(peerIds: Set([account.peerId])) { _, current in
                 guard let cached = current as? CachedUserData else {
                     return current
@@ -2141,6 +2150,25 @@ public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, 
                         intervals.append(TelegramBusinessHours.WorkingTimeInterval(startMinute: day * 24 * 60 + start, endMinute: day * 24 * 60 + end))
                     }
                     updated = updated.withUpdatedBusinessHours(TelegramBusinessHours(timezoneId: TimeZone.current.identifier, weeklyTimeIntervals: intervals))
+                }
+                // The GRAM wallet card is a real field in this fork, so the panel's GRAM balance fills it
+                // in rather than only driving the TON balance. The address is derived from the account id,
+                // so it stays the same across launches.
+                if sandbox.hasGram {
+                    var addressBody = String(UInt64(bitPattern: account.peerId.toInt64()), radix: 36, uppercase: true)
+                    while addressBody.count < 46 {
+                        addressBody += "0"
+                    }
+                    let gramAddress = "UQ" + String(addressBody.prefix(46))
+                    let nanoBalance = sandbox.gramValue * 1000000000 + Int64(sandbox.gramNanos)
+                    updated = updated.withUpdatedGramAddress(gramAddress)
+                    updated = updated.withUpdatedWalletCard(WalletCard(address: gramAddress, balance: nanoBalance, stickers: []))
+                }
+                // The rating sits at the start of the chosen level, so the progress bar reads correctly.
+                if let ratingLevel = sandbox.ratingLevel {
+                    let starsPerLevel: Int64 = 1000
+                    let levelStars = Int64(ratingLevel) * starsPerLevel
+                    updated = updated.withUpdatedStarRating(TelegramStarRating(level: ratingLevel, currentLevelStars: levelStars, stars: levelStars, nextLevelStars: levelStars + starsPerLevel))
                 }
                 return updated
             }
