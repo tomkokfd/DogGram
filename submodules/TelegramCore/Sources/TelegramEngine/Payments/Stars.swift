@@ -703,6 +703,19 @@ private final class StarsContextImpl {
         self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions ?? state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading))
     }
     
+    // DogGram: the panel can change the balance long after this context was created, so re-read it when
+    // the panel saves. Without this the balance only appeared after an app restart, and only if the
+    // server request happened to succeed.
+    func dogGramReseedVisualBalance() {
+        guard let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: self.ton) else {
+            return
+        }
+        let current = self._state
+        let updated = StarsContext.State(flags: current?.flags ?? [], balance: demoBalance, subscriptions: current?.subscriptions ?? [], canLoadMoreSubscriptions: current?.canLoadMoreSubscriptions ?? false, transactions: current?.transactions ?? [], canLoadMoreTransactions: current?.canLoadMoreTransactions ?? false, isLoading: false)
+        self._state = updated
+        self._statePromise.set(.single(updated))
+    }
+    
     private func updateState(_ state: StarsContext.State) {
         var state = state
         // DogGram-only local demo balance: if the user set a demo Stars balance in the DuckGram panel,
@@ -1248,11 +1261,24 @@ public final class StarsContext {
         }
     }
     
+    private var dogGramSettingsObserver: NSObjectProtocol?
+
     init(account: Account, ton: Bool) {
         self.ton = ton
         self.impl = QueueLocalObject(queue: Queue.mainQueue(), generate: {
             return StarsContextImpl(account: account, ton: ton)
         })
+        self.dogGramSettingsObserver = NotificationCenter.default.addObserver(forName: Notification.Name("DogGramVisualSettingsDidChange"), object: nil, queue: .main) { [weak self] _ in
+            self?.impl.with { impl in
+                impl.dogGramReseedVisualBalance()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = self.dogGramSettingsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 }
 

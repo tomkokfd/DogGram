@@ -57,11 +57,13 @@ private func dogGramVerificationBadgeImage(_ kind: String) -> UIImage? {
     let color: UIColor
     switch kind {
     case "Major":
-        symbolName = "crown.fill"
-        color = UIColor(red: 0.98, green: 0.78, blue: 0.20, alpha: 1.0)
+        // Major's own mark is a blue scalloped emblem, not a crown.
+        symbolName = "seal.fill"
+        color = UIColor(red: 0.21, green: 0.52, blue: 0.86, alpha: 1.0)
     case "Hold":
-        symbolName = "shield.lefthalf.filled"
-        color = UIColor(red: 0.45, green: 0.56, blue: 0.98, alpha: 1.0)
+        // Hold's is a blue cog.
+        symbolName = "gearshape.fill"
+        color = UIColor(red: 0.21, green: 0.52, blue: 0.86, alpha: 1.0)
     default:
         return nil
     }

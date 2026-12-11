@@ -4532,6 +4532,21 @@ private final class ResaleGiftsContextImpl {
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
         }
         
+        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
+            // DogGram sandbox: the resale market sends for free. The gift is already in this context's
+            // own list, so nothing has to be fetched and nothing is charged.
+            guard let localGift = self.gifts.first(where: { gift in
+                if case let .unique(uniqueGift) = gift, uniqueGift.slug == slug {
+                    return true
+                }
+                return false
+            }) else {
+                return .complete()
+            }
+            return dogGramDeliverOrQueueGift(account: self.account, peerId: peerId, gift: localGift, text: text ?? "", entities: entities ?? [], hideName: hideName)
+            |> castError(BuyStarGiftError.self)
+        }
+        
         return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price ?? listingPrice, hideName: hideName, text: text, entities: entities)
         |> afterCompleted { [weak self] in
             guard let self else {

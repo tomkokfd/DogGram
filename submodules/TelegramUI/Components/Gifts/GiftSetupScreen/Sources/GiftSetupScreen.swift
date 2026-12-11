@@ -553,10 +553,9 @@ private final class GiftSetupScreenComponent: Component {
                 let completion = component.completion
                 
                 let signal: Signal<SendBotPaymentResult, SendBotPaymentFormError>
-                if starsContext.dogGramVisualBalance() != nil, case .starGift = component.subject {
+                if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil, case .starGift = component.subject {
                     // DogGram-only: pay for the gift with the visual demo Stars balance and emit a fake success.
                     // No real Telegram Stars are spent and no real payment form is sent.
-                    starsContext.dogGramDeductVisualBalance(finalPrice)
                     if case let .starGift(visualGift, _) = component.subject {
                         // Insert a local outgoing gift bubble into the chat so the visual gift is visible.
                         let _ = component.context.engine.payments.dogGramAddLocalGiftMessage(peerId: peerId, gift: .generic(visualGift), text: textInputText.string, entities: entities, hideName: self.hideName).startStandalone()
@@ -715,7 +714,8 @@ private final class GiftSetupScreenComponent: Component {
                 })
             }
             
-            if starsState.balance < StarsAmount(value: finalPrice, nanos: 0) {
+            let dogGramFreeSend = DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil
+            if !dogGramFreeSend, starsState.balance < StarsAmount(value: finalPrice, nanos: 0) {
                 let _ = (self.optionsPromise.get()
                 |> filter { $0 != nil }
                 |> take(1)

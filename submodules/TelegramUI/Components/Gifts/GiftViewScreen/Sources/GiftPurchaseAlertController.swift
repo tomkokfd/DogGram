@@ -246,6 +246,11 @@ public func giftPurchaseAlertController(
                 buyString = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
             }
         }
+        // DogGram: a free send names no price. This also avoids a blank button, since buyString stays
+        // empty whenever the gift has no resale amount.
+        if DogGramSandbox.load(accountId: context.account.peerId.toInt64()) != nil {
+            buyString = "Отправить подарок"
+        }
         actions.append(.init(id: "buy", title: buyString, type: .default, action: {
             if !autoDismissOnCommit {
                 actionProgress.set(true)

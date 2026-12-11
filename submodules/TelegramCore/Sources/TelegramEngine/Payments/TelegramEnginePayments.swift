@@ -381,22 +381,7 @@ public extension TelegramEngine {
         }
         
         public func dogGramAddLocalGiftMessage(peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
-            let account = self.account
-            // Every visual send funnels through here, so this is the one place a chosen send date has to
-            // be honoured: queue the gift and deliver it later instead of right now.
-            let accountId = account.peerId.toInt64()
-            if let scheduledAt = DogGramGiftSchedule.takePendingDate(accountId: accountId), scheduledAt > Int32(Date().timeIntervalSince1970) {
-                DogGramGiftSchedule.enqueue(accountId: accountId, item: DogGramScheduledGift(peerId: peerId.toInt64(), gift: gift, text: text, hideName: hideName, timestamp: scheduledAt))
-                return .complete()
-            }
-            return account.postbox.transaction { transaction -> Void in
-                let accountPeerId = account.peerId
-                let timestamp = Int32(Date().timeIntervalSince1970)
-                let action = TelegramMediaAction(action: .starGift(gift: gift, convertStars: nil, text: text.isEmpty ? nil : text, entities: entities.isEmpty ? nil : entities, nameHidden: hideName, savedToProfile: false, converted: false, upgraded: false, canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: nil, senderId: accountPeerId, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: peerId, number: nil))
-                let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: Int64.random(in: Int64.min ... Int64.max), groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [], media: [action])
-                let _ = transaction.addMessages([message], location: .Random)
-            }
-            |> ignoreValues
+            return dogGramDeliverOrQueueGift(account: self.account, peerId: peerId, gift: gift, text: text, entities: entities, hideName: hideName)
         }
     }
 }
@@ -501,4 +486,24 @@ public enum DogGramGiftSchedule {
         items.append(item)
         save(accountId: accountId, items: items)
     }
+}
+
+
+/// DogGram-only. The single place every visual gift send goes through, so a chosen send date is
+/// honoured exactly once and every path (market, resale, setup screen, queue) behaves the same.
+/// The message is local, which is why only this client ever sees the gift.
+func dogGramDeliverOrQueueGift(account: Account, peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
+    let accountId = account.peerId.toInt64()
+    if let scheduledAt = DogGramGiftSchedule.takePendingDate(accountId: accountId), scheduledAt > Int32(Date().timeIntervalSince1970) {
+        DogGramGiftSchedule.enqueue(accountId: accountId, item: DogGramScheduledGift(peerId: peerId.toInt64(), gift: gift, text: text, hideName: hideName, timestamp: scheduledAt))
+        return .complete()
+    }
+    return account.postbox.transaction { transaction -> Void in
+        let accountPeerId = account.peerId
+        let timestamp = Int32(Date().timeIntervalSince1970)
+        let action = TelegramMediaAction(action: .starGift(gift: gift, convertStars: nil, text: text.isEmpty ? nil : text, entities: entities.isEmpty ? nil : entities, nameHidden: hideName, savedToProfile: false, converted: false, upgraded: false, canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: nil, senderId: accountPeerId, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: peerId, number: nil))
+        let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: Int64.random(in: Int64.min ... Int64.max), groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [], media: [action])
+        let _ = transaction.addMessages([message], location: .Random)
+    }
+    |> ignoreValues
 }

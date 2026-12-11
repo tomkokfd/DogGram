@@ -27,7 +27,13 @@ public func buyStarGiftImpl(
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     
     let action: (CurrencyAmount.Currency, GiftMessageScreen.Result, @escaping () -> Void) -> Void = { currency, message, beforeCompletion in
-        guard let resellAmount = uniqueGift.resellAmounts?.first(where: { $0.currency == currency }) else {
+        // DogGram: sending is free here, so a gift with no resale price is fine. Without this the very
+        // first check failed and showed "An error occurred" before anything was even attempted.
+        var resellAmountOrNil = uniqueGift.resellAmounts?.first(where: { $0.currency == currency })
+        if resellAmountOrNil == nil, DogGramSandbox.load(accountId: context.account.peerId.toInt64()) != nil {
+            resellAmountOrNil = CurrencyAmount(amount: StarsAmount(value: 0, nanos: 0), currency: currency)
+        }
+        guard let resellAmount = resellAmountOrNil else {
             guard let controller = getController() else {
                 return
             }
