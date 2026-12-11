@@ -1943,6 +1943,13 @@ public struct DogGramSandbox {
     public let isVerified: Bool
     /// "Major" / "Hold" / "Выключена". Not Telegram tiers: drawn as a local badge.
     public let verification: String
+    /// Digits only, as TelegramUser stores a phone number.
+    public let phone: String?
+    public let profileColor: PeerNameColor?
+    public let address: String?
+    /// Minutes from midnight, applied to every day of the week.
+    public let workStartMinute: Int?
+    public let workEndMinute: Int?
 
     public static func key(accountId: Int64) -> String {
         return "DogGram.VisualSettings.v1.\(accountId)"
@@ -1987,7 +1994,51 @@ public struct DogGramSandbox {
 
         let isPremium = object["premiumDemo"] as? Bool == true
         let verification = object["verification"] as? String ?? "Выключена"
-        let isVerified = (object["checkDemo"] as? Bool == true) || (verification != "Выключена")
+        let isVerified = object["checkDemo"] as? Bool == true
+
+        var phone: String?
+        if let displayNumber = object["displayNumber"] as? String {
+            let digits = displayNumber.filter { $0.isNumber }
+            if !digits.isEmpty {
+                phone = digits
+            }
+        }
+
+        var profileColor: PeerNameColor?
+        switch (object["profileColor"] as? String) ?? "" {
+        case "Синий":
+            profileColor = .blue
+        case "Фиолетовый":
+            profileColor = .violet
+        default:
+            profileColor = nil
+        }
+
+        var address: String?
+        if let value = (object["address"] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty, value != "Не задан" {
+            address = value
+        }
+
+        var workStartMinute: Int?
+        var workEndMinute: Int?
+        if let hours = (object["workingHours"] as? String)?.trimmingCharacters(in: .whitespaces), !hours.isEmpty, hours != "Не заданы" {
+            func minuteOfDay(_ value: Substring) -> Int? {
+                let pieces = value.trimmingCharacters(in: .whitespaces).split(separator: ":")
+                guard let hour = Int(pieces.first ?? ""), hour >= 0, hour <= 24 else {
+                    return nil
+                }
+                var result = hour * 60
+                if pieces.count > 1, let minute = Int(pieces[1]), minute >= 0, minute < 60 {
+                    result += minute
+                }
+                return result
+            }
+            let parts = hours.split(separator: "-")
+            if parts.count == 2, let start = minuteOfDay(parts[0]), let end = minuteOfDay(parts[1]), end > start {
+                workStartMinute = start
+                workEndMinute = end
+            }
+        }
 
         return DogGramSandbox(
             starsBalance: starsBalance,
@@ -1997,7 +2048,12 @@ public struct DogGramSandbox {
             usernames: usernames,
             isPremium: isPremium,
             isVerified: isVerified,
-            verification: verification
+            verification: verification,
+            phone: phone,
+            profileColor: profileColor,
+            address: address,
+            workStartMinute: workStartMinute,
+            workEndMinute: workEndMinute
         )
     }
 }
@@ -2047,8 +2103,45 @@ public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, 
             updatedUser = updatedUser.withUpdatedFlags(updatedFlags)
         }
 
+        if let phone = sandbox.phone, updatedUser.phone != phone {
+            updatedUser = updatedUser.withUpdatedPhone(phone)
+        }
+
+        // The panel's profile colour drives both the profile header and the name colour, which is what
+        // Telegram's own colour picker sets together.
+        if let profileColor = sandbox.profileColor {
+            if updatedUser.profileColor != profileColor {
+                updatedUser = updatedUser.withUpdatedProfileColor(profileColor)
+            }
+            if updatedUser.nameColor != .preset(profileColor) {
+                updatedUser = updatedUser.withUpdatedNameColor(.preset(profileColor))
+            }
+        }
+
         if updatedUser !== user {
             transaction.updatePeersInternal([updatedUser]) { _, updated in
+                return updated
+            }
+        }
+
+        // The address and working hours are Telegram's own business fields, which live in the cached
+        // user data rather than on the peer.
+        if sandbox.address != nil || sandbox.workStartMinute != nil {
+            transaction.updatePeerCachedData(peerIds: Set([account.peerId])) { _, current in
+                guard let cached = current as? CachedUserData else {
+                    return current
+                }
+                var updated = cached
+                if let address = sandbox.address {
+                    updated = updated.withUpdatedBusinessLocation(TelegramBusinessLocation(address: address, coordinates: nil))
+                }
+                if let start = sandbox.workStartMinute, let end = sandbox.workEndMinute {
+                    var intervals: [TelegramBusinessHours.WorkingTimeInterval] = []
+                    for day in 0 ..< 7 {
+                        intervals.append(TelegramBusinessHours.WorkingTimeInterval(startMinute: day * 24 * 60 + start, endMinute: day * 24 * 60 + end))
+                    }
+                    updated = updated.withUpdatedBusinessHours(TelegramBusinessHours(timezoneId: TimeZone.current.identifier, weeklyTimeIntervals: intervals))
+                }
                 return updated
             }
         }

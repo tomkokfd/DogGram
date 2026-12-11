@@ -151,7 +151,7 @@ private final class DogGramControlView: UIView {
             }
         case "level": self.settings.level = self.settings.level == "Обычный" ? "Пользовательский · Demo" : "Обычный"
         case "number":
-            self.onInputRequested?("Номер профиля · Demo", self.settings.displayNumber) { [weak self] value in
+            self.onInputRequested?("Номер профиля", self.settings.displayNumber) { [weak self] value in
                 self?.settings.displayNumber = value
                 self?.saveSettings()
                 self?.render()
@@ -224,13 +224,13 @@ private final class DogGramControlView: UIView {
                 self.onNotice?("Юзернейм @\(trimmedName) закреплён на Fragment \(dateString) за \(price) TON · Demo. Локальная витрина, реальная покупка не выполняется.")
             }
         case "workingHours":
-            self.onInputRequested?("Часы работы · Demo", self.settings.workingHours) { [weak self] value in
+            self.onInputRequested?("Часы работы", self.settings.workingHours) { [weak self] value in
                 self?.settings.workingHours = value
                 self?.saveSettings()
                 self?.render()
             }
         case "address":
-            self.onInputRequested?("Адрес профиля · Demo", self.settings.address) { [weak self] value in
+            self.onInputRequested?("Адрес профиля", self.settings.address) { [weak self] value in
                 self?.settings.address = value
                 self?.saveSettings()
                 self?.render()

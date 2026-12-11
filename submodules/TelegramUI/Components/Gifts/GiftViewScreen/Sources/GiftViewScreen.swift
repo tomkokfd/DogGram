@@ -2687,6 +2687,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                         return
                     }
                     upgradeGiftImpl = { formId, keepOriginalInfo in
+                        if let sandboxUpgrade = self.context.engine.payments.dogGramSandboxUpgradeGift(gift: arguments.gift, reference: reference, keepOriginalInfo: keepOriginalInfo) {
+                            return sandboxUpgrade
+                        }
                         return self.context.engine.payments.upgradeStarGift(formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
                     }
                 }

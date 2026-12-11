@@ -204,6 +204,75 @@ public extension TelegramEngine {
             return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
         }
         
+        // DogGram sandbox: turn a generic gift into a unique (NFT) one locally, paid with the panel's
+        // visual Stars. The attributes come from the real upgrade preview, which is a plain read, so the
+        // result looks like a genuine upgrade without any real payment. Returns nil off the sandbox.
+        public func dogGramSandboxUpgradeGift(gift: StarGift, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>? {
+            guard DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil else {
+                return nil
+            }
+            guard case let .generic(genericGift) = gift else {
+                return nil
+            }
+            let account = self.account
+            let accountPeerId = account.peerId
+            if let upgradeStars = genericGift.upgradeStars {
+                dogGramDeductDemoStars(accountId: accountPeerId.toInt64(), amount: upgradeStars)
+            }
+            return _internal_starGiftUpgradePreview(account: account, giftId: genericGift.id)
+            |> castError(UpgradeStarGiftError.self)
+            |> map { preview -> ProfileGiftsContext.State.StarGift in
+                let uniqueGift = StarGift.UniqueGift(
+                    id: Int64.random(in: 1 ... Int64.max),
+                    giftId: genericGift.id,
+                    title: genericGift.title ?? "Gift",
+                    number: 1,
+                    slug: "doggram\(Int64.random(in: 100000 ... 999999))",
+                    owner: .peerId(accountPeerId),
+                    attributes: preview?.attributes ?? [],
+                    availability: StarGift.UniqueGift.Availability(issued: 1, total: 1),
+                    giftAddress: nil,
+                    resellAmounts: nil,
+                    resellForTonOnly: false,
+                    releasedBy: genericGift.releasedBy,
+                    valueAmount: nil,
+                    valueCurrency: nil,
+                    valueUsdAmount: nil,
+                    flags: [],
+                    themePeerId: nil,
+                    peerColor: nil,
+                    hostPeerId: nil,
+                    minOfferStars: nil,
+                    craftChancePermille: nil
+                )
+                return ProfileGiftsContext.State.StarGift(
+                    gift: .unique(uniqueGift),
+                    reference: reference,
+                    fromPeer: nil,
+                    date: Int32(Date().timeIntervalSince1970),
+                    text: nil,
+                    entities: nil,
+                    nameHidden: false,
+                    savedToProfile: true,
+                    pinnedToTop: false,
+                    convertStars: nil,
+                    canUpgrade: false,
+                    canExportDate: nil,
+                    upgradeStars: nil,
+                    transferStars: nil,
+                    canTransferDate: nil,
+                    canResaleDate: nil,
+                    collectionIds: nil,
+                    prepaidUpgradeHash: nil,
+                    upgradeSeparate: false,
+                    dropOriginalDetailsStars: nil,
+                    number: nil,
+                    isRefunded: false,
+                    canCraftAt: nil
+                )
+            }
+        }
+        
         public func upgradeStarGift(formId: Int64?, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
             return _internal_upgradeStarGift(account: self.account, formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
         }
