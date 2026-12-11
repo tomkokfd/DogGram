@@ -2472,9 +2472,6 @@ private final class ProfileGiftsContextImpl {
         }
                 
         if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
-            if let paid = price ?? listingPrice, paid.currency == .stars {
-                dogGramDeductDemoStars(accountId: self.account.peerId.toInt64(), amount: paid.amount.value)
-            }
             let timestamp = Int32(Date().timeIntervalSince1970)
             // Looking the gift up by slug is a plain read, so it works without paying for it.
             return _internal_getUniqueStarGift(account: self.account, slug: slug)

@@ -23,6 +23,7 @@ private struct DogGramDemoAsset: Codable {
 private struct DogGramVisualSettings: Codable {
     var premiumDemo = false
     var checkDemo = false
+    var badgeFromStatus = false
     var verification = "Выключена"
     var level = "Обычный"
     var displayNumber = "+888"
@@ -139,6 +140,7 @@ private final class DogGramControlView: UIView {
         case "back": self.page = "control"
         case "premium": self.settings.premiumDemo.toggle()
         case "check": self.settings.checkDemo.toggle()
+        case "badgeFromStatus": self.settings.badgeFromStatus.toggle()
         case "avatar": self.onImageRequested?()
         case "access":
             self.onNotice?("Доступ к DuckGram уже открыт на этом устройстве. Повторная проверка не требуется.")
@@ -305,7 +307,7 @@ private final class DogGramControlView: UIView {
         switch self.page {
         case "profile":
             self.section([("Выбор профиля", "Мой профиль", "back"), ("Назад", "", "back")])
-            self.section([("Telegram Premium", "", "premium"), ("Галочка Telegram", "", "check"), ("Верификация", self.settings.verification, "verification")])
+            self.section([("Telegram Premium", "", "premium"), ("Галочка Telegram", "", "check"), ("Значок у ника из эмодзи-статуса", "", "badgeFromStatus"), ("Верификация", self.settings.verification, "verification")])
             self.section([("Добавить NFT-юзернейм", "", "nft"), ("Номер профиля", self.settings.displayNumber, "number"), ("Уровень рейтинга", self.settings.level, "level"), ("Юзернеймы", "\(self.settings.usernames.count)", "nft")])
             self.section([("Цвета и фон профиля", "", "style"), ("Часы работы", self.settings.workingHours, "workingHours"), ("Адрес", self.settings.address, "address")])
         case "balances":
@@ -370,7 +372,13 @@ private final class DogGramControlView: UIView {
             toggle.isUserInteractionEnabled = false
             if row.2 == "premium" || row.2 == "check" {
                 toggle.isHidden = false
-                toggle.isOn = row.2 == "premium" ? self.settings.premiumDemo : self.settings.checkDemo
+                if row.2 == "premium" {
+                    toggle.isOn = self.settings.premiumDemo
+                } else if row.2 == "badgeFromStatus" {
+                    toggle.isOn = self.settings.badgeFromStatus
+                } else {
+                    toggle.isOn = self.settings.checkDemo
+                }
                 arrow.isHidden = true
                 value.isHidden = true
             } else {

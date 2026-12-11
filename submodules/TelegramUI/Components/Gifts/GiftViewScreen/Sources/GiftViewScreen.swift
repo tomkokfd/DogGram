@@ -6061,7 +6061,13 @@ private final class GiftViewSheetContent: CombinedComponent {
                 }
                 buyString += "  \(currencySymbol) \(currencyAmount)"
                 
-                let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : buyString
+                var buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : buyString
+                // DogGram: the sandbox sends a gift for free, so the button says that instead of naming a
+                // price, and the "equals to" subtitle has nothing left to say.
+                if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil {
+                    buttonTitle = "Отправить подарок"
+                    buttonAttributedSubtitleString = nil
+                }
                 let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
                 
                 

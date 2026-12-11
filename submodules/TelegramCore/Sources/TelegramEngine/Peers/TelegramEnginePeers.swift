@@ -1952,6 +1952,8 @@ public struct DogGramSandbox {
     public let workEndMinute: Int?
     /// Telegram's star-rating level. nil leaves the real rating alone.
     public let ratingLevel: Int32?
+    /// Show the chosen emoji status in front of the name, the way bot verification does.
+    public let badgeFromStatus: Bool
 
     public static func key(accountId: Int64) -> String {
         return "DogGram.VisualSettings.v1.\(accountId)"
@@ -2021,6 +2023,8 @@ public struct DogGramSandbox {
             address = value
         }
 
+        let badgeFromStatus = object["badgeFromStatus"] as? Bool == true
+
         var ratingLevel: Int32?
         if let levelString = (object["level"] as? String)?.trimmingCharacters(in: .whitespaces),
            let parsed = Int32(levelString), parsed > 0 {
@@ -2062,9 +2066,24 @@ public struct DogGramSandbox {
             address: address,
             workStartMinute: workStartMinute,
             workEndMinute: workEndMinute,
-            ratingLevel: ratingLevel
+            ratingLevel: ratingLevel,
+            badgeFromStatus: badgeFromStatus
         )
     }
+}
+
+/// DogGram-only. Stores an emoji status on the local account record. The real call asks the server,
+/// which refuses it without genuine Premium, so in the sandbox the native picker writes here instead.
+public func applyDogGramSandboxEmojiStatus(account: Account, status: PeerEmojiStatus?) -> Signal<Never, NoError> {
+    return account.postbox.transaction { transaction -> Void in
+        guard let user = transaction.getPeer(account.peerId) as? TelegramUser else {
+            return
+        }
+        transaction.updatePeersInternal([user.withUpdatedEmojiStatus(status)]) { _, updated in
+            return updated
+        }
+    }
+    |> ignoreValues
 }
 
 /// DogGram-only. Writes the panel's values onto the account's own locally stored user record, so every
@@ -2110,6 +2129,11 @@ public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, 
         }
         if updatedFlags != user.flags {
             updatedUser = updatedUser.withUpdatedFlags(updatedFlags)
+        }
+
+        let badgeFileId: Int64? = sandbox.badgeFromStatus ? updatedUser.emojiStatus?.fileId : nil
+        if updatedUser.verificationIconFileId != badgeFileId {
+            updatedUser = updatedUser.withUpdatedVerificationIconFileId(badgeFileId)
         }
 
         if let phone = sandbox.phone, updatedUser.phone != phone {

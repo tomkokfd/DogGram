@@ -786,7 +786,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         // local badge. Premium and the blue check come from the account's own flags, which the sandbox
         // writes onto the stored user, so they need no override here.
         var dogGramShowsVerifiedBadge = false
-        if (self.isMyProfile || self.isSettings),
+        var dogGramHasRealVerificationIcon = false
+        if case .emojiStatus = verifiedIcon {
+            dogGramHasRealVerificationIcon = true
+        }
+        if !dogGramHasRealVerificationIcon,
+           (self.isMyProfile || self.isSettings),
            let sandbox = DogGramSandbox.load(accountId: self.context.account.peerId.toInt64()),
            sandbox.verification == "Major" || sandbox.verification == "Hold" {
             verifiedIcon = .dogGramBadge(sandbox.verification)

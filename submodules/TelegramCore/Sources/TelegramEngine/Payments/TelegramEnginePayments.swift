@@ -200,7 +200,34 @@ public extension TelegramEngine {
             return _internal_displayStarGift(account: self.account, peerId: peerId, slug: slug)
         }
 
+        // DogGram sandbox: a market "buy" is a free visual send. Nothing is charged, and nothing is sent
+        // to Telegram -- the gift is written as a local message, so only this client ever sees it. The gift
+        // itself is looked up by slug, which is a plain read and needs no payment.
+        public func dogGramSandboxSendGiftBySlug(slug: String, peerId: EnginePeer.Id, text: String?, entities: [MessageTextEntity]?, hideName: Bool) -> Signal<Never, BuyStarGiftError>? {
+            guard DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil else {
+                return nil
+            }
+            let payments = self
+            return _internal_getUniqueStarGift(account: self.account, slug: slug)
+            |> map { gift -> StarGift.UniqueGift? in
+                return gift
+            }
+            |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
+                return .single(nil)
+            }
+            |> mapToSignal { uniqueGift -> Signal<Never, NoError> in
+                guard let uniqueGift else {
+                    return .complete()
+                }
+                return payments.dogGramAddLocalGiftMessage(peerId: peerId, gift: .unique(uniqueGift), text: text ?? "", entities: entities ?? [], hideName: hideName)
+            }
+            |> castError(BuyStarGiftError.self)
+        }
+        
         public func buyStarGift(slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
+            if let sandboxSend = self.dogGramSandboxSendGiftBySlug(slug: slug, peerId: peerId, text: text, entities: entities, hideName: hideName) {
+                return sandboxSend
+            }
             return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
         }
         

@@ -187,6 +187,10 @@ public extension TelegramEngine {
                 return .emojiStatus(.init(flags: flags, documentId: file.fileId.id, until: expirationDate))
             } ?? .emojiStatusEmpty
             let emojiStatus = file.map { PeerEmojiStatus(content: .emoji(fileId: $0.fileId.id), expirationDate: expirationDate) }
+            if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
+                return applyDogGramSandboxEmojiStatus(account: self.account, status: emojiStatus)
+                |> castError(SetEmojiStatusError.self)
+            }
             return _internal_setAccountEmojiStatus(account: self.account, apiEmojiStatus: apiEmojiStatus, emojiStatus: emojiStatus, files: file.map { [$0] } ?? [], recentFile: file)
         }
 
