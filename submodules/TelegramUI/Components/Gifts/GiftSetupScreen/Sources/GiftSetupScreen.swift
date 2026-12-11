@@ -1940,7 +1940,7 @@ private final class GiftSetupScreenComponent: Component {
             }
             
             var buttonIsEnabled = true
-            let buttonString: String
+            var buttonString: String
             switch component.subject {
             case let .premium(product):
                 if self.payWithStars, let starsPrice = product.starsPrice {
@@ -1961,6 +1961,11 @@ private final class GiftSetupScreenComponent: Component {
                 if let availability = starGift.availability, availability.remains == 0 {
                     buttonIsEnabled = false
                 }
+            }
+            
+            // DogGram: sending costs nothing in the sandbox, so the button names no price here either.
+            if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil {
+                buttonString = "Отправить подарок"
             }
             
             var buttonTitleItems: [AnyComponentWithIdentity<Empty>] = []

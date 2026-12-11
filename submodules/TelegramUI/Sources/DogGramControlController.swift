@@ -6,6 +6,8 @@ import TelegramBaseController
 import AccountContext
 import TelegramCore
 import SwiftSignalKit
+import ChatScheduleTimeController
+import TelegramPresentationData
 
 private struct DogGramNFTUsername: Codable {
     var name: String
@@ -24,6 +26,7 @@ private struct DogGramVisualSettings: Codable {
     var premiumDemo = false
     var checkDemo = false
     var badgeFromStatus = false
+    var sendDate = "Сейчас"
     var verification = "Выключена"
     var level = "Обычный"
     var displayNumber = "+888"
@@ -81,6 +84,13 @@ private final class DogGramControlView: UIView {
     // the collectibles (NFT) picker directly; otherwise the full gift picker.
     var onOpenGiftFlow: ((_ recipient: String, _ nftOnly: Bool) -> Void)?
     var onOpenWallet: ((_ ton: Bool) -> Void)?
+    var onOpenSendDate: (() -> Void)?
+
+    func applySendDate(_ display: String) {
+        self.settings.sendDate = display
+        self.saveSettings()
+        self.render()
+    }
     private let accountId: Int64
     private var settings: DogGramVisualSettings
     private var page = "control"
@@ -99,11 +109,14 @@ private final class DogGramControlView: UIView {
         }
     }
 
-    init(accountId: Int64) {
+    private let theme: PresentationTheme
+
+    init(accountId: Int64, theme: PresentationTheme) {
         self.accountId = accountId
+        self.theme = theme
         self.settings = DogGramVisualSettings.load(accountId: accountId)
         super.init(frame: .zero)
-        self.backgroundColor = .systemGroupedBackground
+        self.backgroundColor = theme.list.blocksBackgroundColor
         self.scrollView.alwaysBounceVertical = true
         self.addSubview(self.scrollView)
         self.stack.axis = .vertical
@@ -290,6 +303,7 @@ private final class DogGramControlView: UIView {
                 guard !trimmedRecipient.isEmpty else { return }
                 self.onOpenGiftFlow?(trimmedRecipient, true)
             }
+        case "sendDate": self.onOpenSendDate?()
         case "sendGift": self.onNotice?("Выберите «Отправить NFT» или «Отправить обычный подарок», чтобы открыть выбор подарка.")
         case "reset": self.settings = DogGramVisualSettings()
         default: break
@@ -320,7 +334,7 @@ private final class DogGramControlView: UIView {
             self.section(self.settings.demoOperations.map { ($0, "Demo", "operations") })
         case "gifts":
             self.section([("Выбор профиля", "Мой профиль", "profilePicker"), ("Назад", "", "back")])
-            self.section([("Отправить NFT", "", "addNFTGift"), ("Отправить обычный подарок", "", "addGift")])
+            self.section([("Дата отправки", self.settings.sendDate, "sendDate"), ("Отправить NFT", "", "addNFTGift"), ("Отправить обычный подарок", "", "addGift")])
             self.section(self.settings.gifts.map { ($0, "Demo", "sendGift") })
         case "nft":
             self.section([("Назад", "", "back"), ("Добавить юзернейм", "", "addUsername")])
@@ -343,6 +357,19 @@ private final class DogGramControlView: UIView {
         }
     }
 
+    @objc private func rowTouchDown(_ sender: UIButton) {
+        sender.superview?.backgroundColor = self.theme.list.itemHighlightedBackgroundColor
+    }
+
+    @objc private func rowTouchUp(_ sender: UIButton) {
+        guard let rowView = sender.superview else {
+            return
+        }
+        UIView.animate(withDuration: 0.3) {
+            rowView.backgroundColor = .clear
+        }
+    }
+
     private func saveSettings() {
         self.settings.save(accountId: self.accountId)
     }
@@ -350,27 +377,28 @@ private final class DogGramControlView: UIView {
     private func section(_ rows: [(String, String, String)], destructive: Bool = false) {
         let card = UIStackView()
         card.axis = .vertical
-        card.backgroundColor = .secondarySystemGroupedBackground
+        card.backgroundColor = self.theme.list.itemBlocksBackgroundColor
         card.layer.cornerRadius = 10
         card.clipsToBounds = true
         for (index, row) in rows.enumerated() {
             let rowView = UIView()
             let title = UILabel()
             title.text = row.0
-            title.textColor = destructive ? .systemRed : .label
+            title.textColor = destructive ? self.theme.list.itemDestructiveColor : self.theme.list.itemPrimaryTextColor
             title.font = .systemFont(ofSize: 17, weight: .regular)
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let value = UILabel()
             value.text = row.1
-            value.textColor = .secondaryLabel
+            value.textColor = self.theme.list.itemSecondaryTextColor
             value.font = .systemFont(ofSize: 15)
             value.textAlignment = .right
             let arrow = UIImageView(image: UIImage(systemName: "chevron.right"))
-            arrow.tintColor = .tertiaryLabel
+            arrow.tintColor = self.theme.list.disclosureArrowColor
             arrow.contentMode = .scaleAspectFit
             let toggle = UISwitch()
             toggle.isUserInteractionEnabled = false
-            if row.2 == "premium" || row.2 == "check" {
+            toggle.onTintColor = self.theme.list.itemSwitchColors.positiveColor
+            if row.2 == "premium" || row.2 == "check" || row.2 == "badgeFromStatus" {
                 toggle.isHidden = false
                 if row.2 == "premium" {
                     toggle.isOn = self.settings.premiumDemo
@@ -387,13 +415,15 @@ private final class DogGramControlView: UIView {
             let button = UIButton(type: .system)
             button.accessibilityIdentifier = row.2
             button.addTarget(self, action: #selector(self.selectedRow(_:)), for: .touchUpInside)
+            button.addTarget(self, action: #selector(self.rowTouchDown(_:)), for: .touchDown)
+            button.addTarget(self, action: #selector(self.rowTouchUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
             let childViews: [UIView] = [title, value, arrow, toggle, button]
             for child in childViews {
                 child.translatesAutoresizingMaskIntoConstraints = false
                 rowView.addSubview(child)
             }
             NSLayoutConstraint.activate([
-                rowView.heightAnchor.constraint(equalToConstant: 58),
+                rowView.heightAnchor.constraint(equalToConstant: 44),
                 title.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: 16),
                 title.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
                 title.trailingAnchor.constraint(lessThanOrEqualTo: value.leadingAnchor, constant: -8),
@@ -414,10 +444,19 @@ private final class DogGramControlView: UIView {
             ])
             card.addArrangedSubview(rowView)
             if index < rows.count - 1 {
+                let dividerContainer = UIView()
                 let divider = UIView()
-                divider.backgroundColor = .separator
-                divider.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale).isActive = true
-                card.addArrangedSubview(divider)
+                divider.backgroundColor = self.theme.list.itemBlocksSeparatorColor
+                divider.translatesAutoresizingMaskIntoConstraints = false
+                dividerContainer.addSubview(divider)
+                NSLayoutConstraint.activate([
+                    dividerContainer.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+                    divider.leadingAnchor.constraint(equalTo: dividerContainer.leadingAnchor, constant: 16.0),
+                    divider.trailingAnchor.constraint(equalTo: dividerContainer.trailingAnchor),
+                    divider.topAnchor.constraint(equalTo: dividerContainer.topAnchor),
+                    divider.bottomAnchor.constraint(equalTo: dividerContainer.bottomAnchor)
+                ])
+                card.addArrangedSubview(dividerContainer)
             }
         }
         self.stack.addArrangedSubview(card)
@@ -519,6 +558,29 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
 
     private func applySandbox() {
         self.sandboxDisposable.set(applyDogGramSandboxToAccountPeer(account: self.dogGramContext.account).startStrict())
+        let _ = self.dogGramContext.engine.payments.dogGramSendDueScheduledGifts().startStandalone()
+    }
+
+    // Telegram's own time picker, so the date is chosen exactly the way scheduled messages are.
+    // The date applies to the next gift sent: picking one afterwards queues it instead of sending now.
+    private func openSendDatePicker() {
+        let context = self.dogGramContext
+        let accountId = context.account.peerId.toInt64()
+        let controller = ChatScheduleTimeController(context: context, mode: .reminders, style: .default, currentTime: DogGramGiftSchedule.pendingDate(accountId: accountId), completion: { [weak self] time in
+            guard let self else {
+                return
+            }
+            if time <= Int32(Date().timeIntervalSince1970) {
+                DogGramGiftSchedule.setPendingDate(accountId: accountId, timestamp: nil)
+                self.panelView?.applySendDate("Сейчас")
+            } else {
+                DogGramGiftSchedule.setPendingDate(accountId: accountId, timestamp: time)
+                let formatter = DateFormatter()
+                formatter.dateFormat = "d MMMM, HH:mm"
+                self.panelView?.applySendDate(formatter.string(from: Date(timeIntervalSince1970: Double(time))))
+            }
+        })
+        self.present(controller, in: .window(.root))
     }
 
     // Opens the app's own Stars / GRAM wallet, which now shows the balance set in the panel.
@@ -574,7 +636,7 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
     }
 
     override public func loadDisplayNode() {
-        let panel = DogGramControlView(accountId: self.accountId)
+        let panel = DogGramControlView(accountId: self.accountId, theme: self.dogGramContext.sharedContext.currentPresentationData.with { $0 }.theme)
         panel.onAction = { [weak panel] action in
             panel?.perform(action)
         }
@@ -586,6 +648,9 @@ public final class DogGramControlController: TelegramBaseController, UIImagePick
         }
         panel.onOpenWallet = { [weak self] ton in
             self?.openWallet(ton: ton)
+        }
+        panel.onOpenSendDate = { [weak self] in
+            self?.openSendDatePicker()
         }
         panel.onInputRequested = { [weak self] title, value, completed in
             guard let self else {

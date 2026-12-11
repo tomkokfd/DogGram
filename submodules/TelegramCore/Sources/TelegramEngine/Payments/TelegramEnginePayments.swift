@@ -362,8 +362,33 @@ public extension TelegramEngine {
 
         // DogGram-only: insert a LOCAL gift service message into the chat with `peerId`, so a visual gift
         // (paid with the demo Stars balance) appears as an outgoing gift bubble. Nothing is sent to the server.
+        // Sends every queued gift whose time has come. Safe to call repeatedly.
+        public func dogGramSendDueScheduledGifts() -> Signal<Never, NoError> {
+            let accountId = self.account.peerId.toInt64()
+            let now = Int32(Date().timeIntervalSince1970)
+            let items = DogGramGiftSchedule.load(accountId: accountId)
+            let due = items.filter { $0.timestamp <= now }
+            guard !due.isEmpty else {
+                return .complete()
+            }
+            DogGramGiftSchedule.save(accountId: accountId, items: items.filter { $0.timestamp > now })
+            var signal: Signal<Never, NoError> = .complete()
+            for item in due {
+                signal = signal
+                |> then(self.dogGramAddLocalGiftMessage(peerId: EnginePeer.Id(item.peerId), gift: item.gift, text: item.text, entities: [], hideName: item.hideName))
+            }
+            return signal
+        }
+        
         public func dogGramAddLocalGiftMessage(peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
             let account = self.account
+            // Every visual send funnels through here, so this is the one place a chosen send date has to
+            // be honoured: queue the gift and deliver it later instead of right now.
+            let accountId = account.peerId.toInt64()
+            if let scheduledAt = DogGramGiftSchedule.takePendingDate(accountId: accountId), scheduledAt > Int32(Date().timeIntervalSince1970) {
+                DogGramGiftSchedule.enqueue(accountId: accountId, item: DogGramScheduledGift(peerId: peerId.toInt64(), gift: gift, text: text, hideName: hideName, timestamp: scheduledAt))
+                return .complete()
+            }
             return account.postbox.transaction { transaction -> Void in
                 let accountPeerId = account.peerId
                 let timestamp = Int32(Date().timeIntervalSince1970)
@@ -391,5 +416,89 @@ public extension TelegramEngineUnauthorized {
         public func sendAppStoreReceipt(receipt: Data, purpose: AppStoreTransactionPurpose) -> Signal<Never, AssignAppStoreTransactionError> {
             return _internal_sendAppStoreReceipt(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager, receipt: receipt, purpose: purpose)
         }
+    }
+}
+
+
+/// DogGram-only. A gift the panel queued for later. The gift itself is stored, so nothing has to be
+/// fetched again when its time comes, and generic and unique gifts are handled the same way.
+public struct DogGramScheduledGift: Codable {
+    public let peerId: Int64
+    public let gift: StarGift
+    public let text: String
+    public let hideName: Bool
+    public let timestamp: Int32
+
+    public init(peerId: Int64, gift: StarGift, text: String, hideName: Bool, timestamp: Int32) {
+        self.peerId = peerId
+        self.gift = gift
+        self.text = text
+        self.hideName = hideName
+        self.timestamp = timestamp
+    }
+}
+
+/// DogGram-only storage for queued gifts and for the send date chosen just before picking a gift.
+public enum DogGramGiftSchedule {
+    private static func queueKey(accountId: Int64) -> String {
+        return "DogGram.ScheduledGifts.v1.\(accountId)"
+    }
+
+    private static func pendingKey(accountId: Int64) -> String {
+        return "DogGram.PendingSendDate.v1.\(accountId)"
+    }
+
+    public static func setPendingDate(accountId: Int64, timestamp: Int32?) {
+        let key = pendingKey(accountId: accountId)
+        if let timestamp {
+            UserDefaults.standard.set(Int(timestamp), forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    /// Reads the chosen date without clearing it.
+    public static func pendingDate(accountId: Int64) -> Int32? {
+        guard let value = UserDefaults.standard.object(forKey: pendingKey(accountId: accountId)) as? Int else {
+            return nil
+        }
+        return Int32(clamping: value)
+    }
+
+    public static func queuedCount(accountId: Int64) -> Int {
+        return load(accountId: accountId).count
+    }
+
+    /// Reads the chosen date and clears it, so it applies to exactly one gift.
+    public static func takePendingDate(accountId: Int64) -> Int32? {
+        let key = pendingKey(accountId: accountId)
+        guard let value = UserDefaults.standard.object(forKey: key) as? Int else {
+            return nil
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+        return Int32(clamping: value)
+    }
+
+    public static func load(accountId: Int64) -> [DogGramScheduledGift] {
+        guard let data = UserDefaults.standard.data(forKey: queueKey(accountId: accountId)),
+              let items = try? JSONDecoder().decode([DogGramScheduledGift].self, from: data) else {
+            return []
+        }
+        return items
+    }
+
+    public static func save(accountId: Int64, items: [DogGramScheduledGift]) {
+        let key = queueKey(accountId: accountId)
+        if items.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    public static func enqueue(accountId: Int64, item: DogGramScheduledGift) {
+        var items = load(accountId: accountId)
+        items.append(item)
+        save(accountId: accountId, items: items)
     }
 }
