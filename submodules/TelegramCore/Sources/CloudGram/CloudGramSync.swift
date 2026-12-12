@@ -32,7 +32,7 @@ public final class CloudGramSync {
         }
         self.observer = observer
 
-        self.queue.async {
+        self.queue.async { [self] in
             let timer = SwiftSignalKit.Timer(timeout: 60.0, repeat: true, completion: { [weak self] in
                 self?.push()
                 self?.pull()
