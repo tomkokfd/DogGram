@@ -553,12 +553,11 @@ private final class GiftSetupScreenComponent: Component {
                 let completion = component.completion
                 
                 let signal: Signal<SendBotPaymentResult, SendBotPaymentFormError>
-                if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil, case .starGift = component.subject {
-                    // DogGram-only: pay for the gift with the visual demo Stars balance and emit a fake success.
-                    // No real Telegram Stars are spent and no real payment form is sent.
+                if component.context.engine.payments.cloudGramIsSandbox, case .starGift = component.subject {
+                    // CloudGram: no payment form is sent and no real Stars are spent.
                     if case let .starGift(visualGift, _) = component.subject {
                         // Insert a local outgoing gift bubble into the chat so the visual gift is visible.
-                        let _ = component.context.engine.payments.dogGramAddLocalGiftMessage(peerId: peerId, gift: .generic(visualGift), text: textInputText.string, entities: entities, hideName: self.hideName).startStandalone()
+                        let _ = component.context.engine.payments.cloudGramSendGift(peerId: peerId, gift: .generic(visualGift), text: textInputText.string, entities: entities, hideName: self.hideName).startStandalone()
                     }
                     let visualResult: Signal<SendBotPaymentResult, NoError> = .single(.done(receiptMessageId: nil, subscriptionPeerId: nil, uniqueStarGift: nil))
                     signal = visualResult
@@ -714,8 +713,8 @@ private final class GiftSetupScreenComponent: Component {
                 })
             }
             
-            let dogGramFreeSend = DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil
-            if !dogGramFreeSend, starsState.balance < StarsAmount(value: finalPrice, nanos: 0) {
+            let isSandbox = component.context.engine.payments.cloudGramIsSandbox
+            if !isSandbox, starsState.balance < StarsAmount(value: finalPrice, nanos: 0) {
                 let _ = (self.optionsPromise.get()
                 |> filter { $0 != nil }
                 |> take(1)
@@ -1963,8 +1962,8 @@ private final class GiftSetupScreenComponent: Component {
                 }
             }
             
-            // DogGram: sending costs nothing in the sandbox, so the button names no price here either.
-            if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil {
+            // CloudGram: sending costs nothing in the sandbox, so the button names no price here either.
+            if component.context.engine.payments.cloudGramIsSandbox {
                 buttonString = "Отправить подарок"
             }
             

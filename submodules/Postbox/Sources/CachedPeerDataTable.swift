@@ -26,7 +26,7 @@ final class CachedPeerDataTable: Table {
         if let currentUpdate = self.updatedPeers[id] {
             previousValue = currentUpdate.0
         } else {
-            previousValue = self.get(id)
+            previousValue = self.getStored(id)
         }
         
         self.cachedDatas[id] = data
@@ -35,6 +35,14 @@ final class CachedPeerDataTable: Table {
     }
     
     func get(_ id: PeerId) -> CachedPeerData? {
+        guard let data = self.getStored(id) else {
+            return nil
+        }
+        return PostboxDisplayOverlay.cachedPeerData?(id, data) ?? data
+    }
+    
+    /// The data exactly as it is stored, without the display overlay. Use this for read-modify-write.
+    func getStored(_ id: PeerId) -> CachedPeerData? {
         if let status = self.cachedDatas[id] {
             return status
         }

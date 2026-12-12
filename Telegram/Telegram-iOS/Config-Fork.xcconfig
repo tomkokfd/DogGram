@@ -1,4 +1,4 @@
-APP_NAME=Dog Gram
+APP_NAME=CloudGram
 APP_BUNDLE_ID=org.doggram.ios
 APP_SPECIFIC_URL_SCHEME=doggram
 

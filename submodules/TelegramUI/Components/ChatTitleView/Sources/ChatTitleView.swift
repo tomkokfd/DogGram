@@ -319,6 +319,10 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                     }
                                     
                                     if peer.isVerified {
+                                        // The check doesn't replace the Premium star: the star keeps the status place before it.
+                                        if titleCredibilityIcon == .premium {
+                                            titleStatusIcon = .premium
+                                        }
                                         titleCredibilityIcon = .verified
                                     }
                                     if let verificationIconFileId = peer.verificationIconFileId {
@@ -957,6 +961,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
         let titleStatusContent: EmojiStatusComponent.Content
         var titleStatusParticleColor: UIColor?
         switch self.titleStatusIcon {
+        case .premium:
+            titleStatusContent = .premium(color: self.theme.list.itemAccentColor)
         case let .emojiStatus(emojiStatus):
             titleStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
             if let color = emojiStatus.color {

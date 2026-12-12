@@ -27,10 +27,10 @@ public func buyStarGiftImpl(
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     
     let action: (CurrencyAmount.Currency, GiftMessageScreen.Result, @escaping () -> Void) -> Void = { currency, message, beforeCompletion in
-        // DogGram: sending is free here, so a gift with no resale price is fine. Without this the very
-        // first check failed and showed "An error occurred" before anything was even attempted.
+        // CloudGram sends for free, so there a gift needs no resale price and no balance.
+        let isSandbox = context.engine.payments.cloudGramIsSandbox
         var resellAmountOrNil = uniqueGift.resellAmounts?.first(where: { $0.currency == currency })
-        if resellAmountOrNil == nil, DogGramSandbox.load(accountId: context.account.peerId.toInt64()) != nil {
+        if resellAmountOrNil == nil, isSandbox {
             resellAmountOrNil = CurrencyAmount(amount: StarsAmount(value: 0, nanos: 0), currency: currency)
         }
         guard let resellAmount = resellAmountOrNil else {
@@ -155,7 +155,7 @@ public func buyStarGiftImpl(
             })
         }
         
-        if finalPrice.currency == .stars, let starsContext = context.starsContext, let starsState = context.starsContext?.currentState, starsState.balance < finalPrice.amount {
+        if !isSandbox, finalPrice.currency == .stars, let starsContext = context.starsContext, let starsState = context.starsContext?.currentState, starsState.balance < finalPrice.amount {
             let _ = (starsTopUpOptions
              |> filter { $0 != nil }
              |> take(1)
@@ -210,7 +210,7 @@ public func buyStarGiftImpl(
                 )
                 controller.push(purchaseController)
             })
-        } else if finalPrice.currency == .ton, let tonState = context.tonContext?.currentState, tonState.balance < finalPrice.amount {
+        } else if !isSandbox, finalPrice.currency == .ton, let tonState = context.tonContext?.currentState, tonState.balance < finalPrice.amount {
             guard let controller = getController() else {
                 return
             }

@@ -1,6 +1,6 @@
 # Telegram iOS Source Code Compilation Guide
 
-> This repository is the unofficial Dog Gram client. See [DOGGRAM.md](DOGGRAM.md) for Dog Gram features, GitHub Actions IPA builds and signing setup.
+> This repository is the unofficial CloudGram client. See [CLOUDGRAM.md](CLOUDGRAM.md) for CloudGram features, GitHub Actions IPA builds and signing setup.
 
 We welcome all developers to use our API and source code to create applications on our platform.
 There are several things we require from **all developers** for the moment.

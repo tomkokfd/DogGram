@@ -105,6 +105,10 @@ public extension TelegramEngine {
         }
         
         public func updateNameColorAndEmoji(nameColor: UpdateNameColor, profileColor: PeerNameColor?, profileBackgroundEmojiId: Int64?) -> Signal<Void, UpdateNameColorAndEmojiError> {
+            if CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64()) {
+                return cloudGramSetColors(account: self.account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
+                |> castError(UpdateNameColorAndEmojiError.self)
+            }
             return _internal_updateNameColorAndEmoji(account: self.account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
         }
 
@@ -173,6 +177,10 @@ public extension TelegramEngine {
             }
             let apiEmojiStatus = Api.EmojiStatus.inputEmojiStatusCollectible(.init(flags: flags, collectibleId: starGift.id, until: expirationDate))
             let emojiStatus = PeerEmojiStatus(content: .starGift(id: starGift.id, fileId: file.fileId.id, title: starGift.title, slug: starGift.slug, patternFileId: patternFile.fileId.id, innerColor: innerColor, outerColor: outerColor, patternColor: patternColor, textColor: textColor), expirationDate: expirationDate)
+            if CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64()) {
+                return cloudGramSetEmojiStatus(account: self.account, status: emojiStatus, files: [file, patternFile])
+                |> castError(SetEmojiStatusError.self)
+            }
             return _internal_setAccountEmojiStatus(account: self.account, apiEmojiStatus: apiEmojiStatus, emojiStatus: emojiStatus, files: [file, patternFile], recentFile: nil)
         }
 
@@ -187,8 +195,8 @@ public extension TelegramEngine {
                 return .emojiStatus(.init(flags: flags, documentId: file.fileId.id, until: expirationDate))
             } ?? .emojiStatusEmpty
             let emojiStatus = file.map { PeerEmojiStatus(content: .emoji(fileId: $0.fileId.id), expirationDate: expirationDate) }
-            if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
-                return applyDogGramSandboxEmojiStatus(account: self.account, status: emojiStatus)
+            if CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64()) {
+                return cloudGramSetEmojiStatus(account: self.account, status: emojiStatus, files: file.map { [$0] } ?? [])
                 |> castError(SetEmojiStatusError.self)
             }
             return _internal_setAccountEmojiStatus(account: self.account, apiEmojiStatus: apiEmojiStatus, emojiStatus: emojiStatus, files: file.map { [$0] } ?? [], recentFile: file)

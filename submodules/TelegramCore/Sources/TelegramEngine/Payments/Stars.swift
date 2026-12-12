@@ -554,41 +554,9 @@ private func _internal_requestStarsSubscriptions(account: Account, peerId: Engin
     }
 }
 
-// DogGram-only: read the demo Stars balance the user set in the DuckGram panel (stored as JSON in
-// UserDefaults). Returns nil when unset or left at the default sentinel, so a normal account is untouched.
-func dogGramDemoBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
-    guard let sandbox = DogGramSandbox.load(accountId: accountId) else {
-        return nil
-    }
-    if ton {
-        // The panel's GRAM balance drives the TON wallet.
-        guard sandbox.hasGram else {
-            return nil
-        }
-        return StarsAmount(value: sandbox.gramValue, nanos: sandbox.gramNanos)
-    }
-    guard let stars = sandbox.starsBalance else {
-        return nil
-    }
-    return StarsAmount(value: stars, nanos: 0)
-}
-
-// DogGram-only: subtract `amount` from the demo Stars balance in the DuckGram panel settings (used when a
-// visual gift is "paid for" with the demo balance instead of real Telegram Stars).
-func dogGramDeductDemoStars(accountId: Int64, amount: Int64) {
-    let key = "DogGram.VisualSettings.v1.\(accountId)"
-    guard amount > 0,
-          let data = UserDefaults.standard.data(forKey: key),
-          var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let starsString = object["stars"] as? String,
-          let current = Int64(starsString.trimmingCharacters(in: .whitespaces)) else {
-        return
-    }
-    object["stars"] = String(max(0, current - amount))
-    if let newData = try? JSONSerialization.data(withJSONObject: object) {
-        UserDefaults.standard.set(newData, forKey: key)
-        NotificationCenter.default.post(name: Notification.Name("DogGramVisualSettingsDidChange"), object: nil)
-    }
+/// The balance set in the CloudGram panel (nano units for GRAM); nil leaves the real balance.
+func cloudGramBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
+    return CloudGramStore.shared.balance(accountId: accountId, ton: ton)
 }
 
 private final class StarsContextImpl {
@@ -615,9 +583,9 @@ private final class StarsContextImpl {
         self._state = nil
         self._statePromise.set(.single(nil))
         
-        // DogGram: publish the panel's balance at once, so it shows without waiting for (or depending on)
+        // CloudGram: publish the panel's balance at once, so it shows without waiting for (or depending on)
         // a successful server response. updateState keeps re-applying it on every later refresh.
-        if let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: ton) {
+        if let demoBalance = cloudGramBalance(accountId: self.peerId.toInt64(), ton: ton) {
             let seededState = StarsContext.State(flags: [], balance: demoBalance, subscriptions: [], canLoadMoreSubscriptions: false, transactions: [], canLoadMoreTransactions: false, isLoading: false)
             self._state = seededState
             self._statePromise.set(.single(seededState))
@@ -667,23 +635,6 @@ private final class StarsContextImpl {
         }))
     }
     
-    // DogGram-only: the demo Stars balance for this account's own wallet, if the user set one in the panel.
-    func dogGramVisualBalance() -> StarsAmount? {
-        guard !self.ton else {
-            return nil
-        }
-        return dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: false)
-    }
-
-    // DogGram-only: subtract a visual-gift price from the demo Stars balance and refresh the displayed balance.
-    func dogGramDeductVisualBalance(_ amount: Int64) {
-        guard !self.ton else {
-            return
-        }
-        dogGramDeductDemoStars(accountId: self.peerId.toInt64(), amount: amount)
-        self.load(force: true)
-    }
-
     func add(balance: StarsAmount, addTransaction: Bool) {
         guard let state = self._state else {
             return
@@ -703,11 +654,13 @@ private final class StarsContextImpl {
         self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions ?? state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading))
     }
     
-    // DogGram: the panel can change the balance long after this context was created, so re-read it when
+    // CloudGram: the panel can change the balance long after this context was created, so re-read it when
     // the panel saves. Without this the balance only appeared after an app restart, and only if the
     // server request happened to succeed.
-    func dogGramReseedVisualBalance() {
-        guard let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: self.ton) else {
+    func cloudGramReseedBalance() {
+        guard let demoBalance = cloudGramBalance(accountId: self.peerId.toInt64(), ton: self.ton) else {
+            // The panel no longer sets this balance: ask the server for the real one.
+            self.load(force: true)
             return
         }
         let current = self._state
@@ -718,9 +671,9 @@ private final class StarsContextImpl {
     
     private func updateState(_ state: StarsContext.State) {
         var state = state
-        // DogGram-only local demo balance: if the user set a demo Stars balance in the DuckGram panel,
+        // CloudGram: if the panel sets a balance,
         // force the account's own Stars wallet to show it on every real screen, surviving server reloads.
-        if let demoBalance = dogGramDemoBalance(accountId: self.peerId.toInt64(), ton: self.ton) {
+        if let demoBalance = cloudGramBalance(accountId: self.peerId.toInt64(), ton: self.ton) {
             state = StarsContext.State(flags: state.flags, balance: demoBalance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading)
         }
         self._state = state
@@ -1219,23 +1172,6 @@ public final class StarsContext {
         }
     }
 
-    // DogGram-only: the demo Stars balance set in the DuckGram panel (nil when unset); used to pay for
-    // visual gifts without touching the real Telegram Stars balance.
-    public func dogGramVisualBalance() -> StarsAmount? {
-        var result: StarsAmount?
-        self.impl.syncWith { impl in
-            result = impl.dogGramVisualBalance()
-        }
-        return result
-    }
-
-    // DogGram-only: subtract a visual-gift price from the demo Stars balance.
-    public func dogGramDeductVisualBalance(_ amount: Int64) {
-        self.impl.with {
-            $0.dogGramDeductVisualBalance(amount)
-        }
-    }
-    
     fileprivate func updateBalance(_ balance: StarsAmount, transactions: [StarsContext.State.Transaction]?) {
         self.impl.with {
             $0.updateBalance(balance, transactions: transactions)
@@ -1261,22 +1197,22 @@ public final class StarsContext {
         }
     }
     
-    private var dogGramSettingsObserver: NSObjectProtocol?
+    private var cloudGramSettingsObserver: NSObjectProtocol?
 
     init(account: Account, ton: Bool) {
         self.ton = ton
         self.impl = QueueLocalObject(queue: Queue.mainQueue(), generate: {
             return StarsContextImpl(account: account, ton: ton)
         })
-        self.dogGramSettingsObserver = NotificationCenter.default.addObserver(forName: Notification.Name("DogGramVisualSettingsDidChange"), object: nil, queue: .main) { [weak self] _ in
+        self.cloudGramSettingsObserver = NotificationCenter.default.addObserver(forName: cloudGramSettingsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.impl.with { impl in
-                impl.dogGramReseedVisualBalance()
+                impl.cloudGramReseedBalance()
             }
         }
     }
 
     deinit {
-        if let observer = self.dogGramSettingsObserver {
+        if let observer = self.cloudGramSettingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }

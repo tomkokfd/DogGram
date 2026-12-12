@@ -766,6 +766,10 @@ public final class ChatTitleComponent: Component {
                             }
                             
                             if peer.isVerified {
+                                // The check doesn't replace the Premium star: the star keeps the status place before it.
+                                if titleCredibilityIcon == .premium {
+                                    titleStatusIcon = .premium
+                                }
                                 titleCredibilityIcon = .verified
                             }
                             if let verificationIconFileId = peer.verificationIconFileId {
@@ -1543,22 +1547,6 @@ public final class ChatTitleComponent: Component {
             
             var nextRightIconX: CGFloat = titleFrame.maxX
             
-            if let credibilityIconSize, let credibilityIconView = self.credibilityIcon?.view {
-                let credibilityIconFrame = CGRect(origin: CGPoint(x: nextRightIconX + statusIconsSpacing, y: titleFrame.minY), size: credibilityIconSize)
-                if credibilityIconView.superview == nil {
-                    credibilityIconView.isUserInteractionEnabled = false
-                    self.contentContainer.addSubview(credibilityIconView)
-                    credibilityIconView.frame = credibilityIconFrame
-                    ComponentTransition.immediate.setScale(view: credibilityIconView, scale: 0.001)
-                    credibilityIconView.alpha = 0.0
-                }
-                transition.setPosition(view: credibilityIconView, position: credibilityIconFrame.center)
-                transition.setBounds(view: credibilityIconView, bounds: CGRect(origin: CGPoint(), size: credibilityIconFrame.size))
-                transition.setAlpha(view: credibilityIconView, alpha: 1.0)
-                transition.setScale(view: credibilityIconView, scale: 1.0)
-                nextRightIconX += statusIconsSpacing + credibilityIconSize.width
-            }
-            
             if let statusIconSize, let statusIconView = self.statusIcon?.view {
                 let statusIconFrame = CGRect(origin: CGPoint(x: nextRightIconX + statusIconsSpacing, y: titleFrame.minY), size: statusIconSize)
                 if statusIconView.superview == nil {
@@ -1573,6 +1561,22 @@ public final class ChatTitleComponent: Component {
                 transition.setAlpha(view: statusIconView, alpha: 1.0)
                 transition.setScale(view: statusIconView, scale: 1.0)
                 nextRightIconX += statusIconsSpacing + statusIconSize.width
+            }
+            
+            if let credibilityIconSize, let credibilityIconView = self.credibilityIcon?.view {
+                let credibilityIconFrame = CGRect(origin: CGPoint(x: nextRightIconX + statusIconsSpacing, y: titleFrame.minY), size: credibilityIconSize)
+                if credibilityIconView.superview == nil {
+                    credibilityIconView.isUserInteractionEnabled = false
+                    self.contentContainer.addSubview(credibilityIconView)
+                    credibilityIconView.frame = credibilityIconFrame
+                    ComponentTransition.immediate.setScale(view: credibilityIconView, scale: 0.001)
+                    credibilityIconView.alpha = 0.0
+                }
+                transition.setPosition(view: credibilityIconView, position: credibilityIconFrame.center)
+                transition.setBounds(view: credibilityIconView, bounds: CGRect(origin: CGPoint(), size: credibilityIconFrame.size))
+                transition.setAlpha(view: credibilityIconView, alpha: 1.0)
+                transition.setScale(view: credibilityIconView, scale: 1.0)
+                nextRightIconX += statusIconsSpacing + credibilityIconSize.width
             }
             
             if let rightIconSize, let rightIconView = self.rightIcon?.view {

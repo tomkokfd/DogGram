@@ -569,7 +569,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
         var maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
-        // Dog Gram: sideloaded builds (e.g. Sideloadly with a free Apple ID) are re-signed without the
+        // CloudGram: sideloaded builds (e.g. Sideloadly with a free Apple ID) are re-signed without the
         // app group entitlement, so the shared container is missing or not writable. Fall back to the
         // app's own sandbox instead of stopping at "Error 2" on a black screen.
         if let url = maybeAppGroupUrl {

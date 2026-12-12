@@ -229,7 +229,8 @@ public extension TelegramEngine {
                 case .progress:
                     return .single(.progress)
                 case let .result(peerId):
-                    guard let peerId = peerId else {
+                    // Usernames added in CloudGram resolve only when Telegram knows no such name.
+                    guard let peerId = peerId ?? CloudGramStore.shared.peerId(username: name).flatMap({ EnginePeer.Id($0) }) else {
                         return .single(.result(nil))
                     }
                     return self.account.postbox.transaction { transaction -> ResolvePeerResult in
@@ -1764,6 +1765,9 @@ public extension TelegramEngine {
         }
         
         public func getCollectibleUsernameInfo(username: String) -> Signal<TelegramCollectibleItemInfo?, NoError> {
+            if let item = CloudGramStore.shared.username(username) {
+                return .single(cloudGramCollectibleInfo(subject: .username(username), price: item.price, date: item.date, url: "https://fragment.com/username/\(username)"))
+            }
             return self.account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: .inputCollectibleUsername(.init(username: username))))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.fragment.CollectibleInfo?, NoError> in
@@ -1790,6 +1794,9 @@ public extension TelegramEngine {
         }
         
         public func getCollectiblePhoneNumberInfo(phoneNumber: String) -> Signal<TelegramCollectibleItemInfo?, NoError> {
+            if CloudGramStore.shared.isPhone(phoneNumber) {
+                return .single(cloudGramCollectibleInfo(subject: .phoneNumber(phoneNumber), price: "", date: 1_700_000_000, url: "https://fragment.com/number/\(phoneNumber)"))
+            }
             return self.account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: .inputCollectiblePhone(.init(phone: phoneNumber))))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.fragment.CollectibleInfo?, NoError> in
@@ -1922,281 +1929,4 @@ public func _internal_decodeStoredChatInterfaceState(state: StoredPeerChatInterf
         mediaDraftState: internalState.mediaDraftState,
         synchronizeableInputState: internalState.synchronizeableInputState
     )
-}
-
-// MARK: - DogGram sandbox
-
-/// DogGram-only. The DuckGram panel stores its values as JSON in UserDefaults. This is the single
-/// reader for them, shared by every place that has to behave as if those values were real: the Stars
-/// and TON balances, and the account's own profile record (collectible usernames, Premium, verified).
-///
-/// `load` returns nil when the panel has never been saved for this account, so an untouched account
-/// keeps its real Telegram state. Once the panel has been used, its values are authoritative — that is
-/// what makes the client a sandbox.
-public struct DogGramSandbox {
-    public let starsBalance: Int64?
-    public let gramValue: Int64
-    public let gramNanos: Int32
-    public let hasGram: Bool
-    public let usernames: [String]
-    public let isPremium: Bool
-    public let isVerified: Bool
-    /// "Major" / "Hold" / "Выключена". Not Telegram tiers: drawn as a local badge.
-    public let verification: String
-    /// Digits only, as TelegramUser stores a phone number.
-    public let phone: String?
-    public let profileColor: PeerNameColor?
-    public let address: String?
-    /// Minutes from midnight, applied to every day of the week.
-    public let workStartMinute: Int?
-    public let workEndMinute: Int?
-    /// Telegram's star-rating level. nil leaves the real rating alone.
-    public let ratingLevel: Int32?
-    /// Show the chosen emoji status in front of the name, the way bot verification does.
-    public let badgeFromStatus: Bool
-
-    public static func key(accountId: Int64) -> String {
-        return "DogGram.VisualSettings.v1.\(accountId)"
-    }
-
-    public static func load(accountId: Int64) -> DogGramSandbox? {
-        guard let data = UserDefaults.standard.data(forKey: DogGramSandbox.key(accountId: accountId)),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return nil
-        }
-
-        var starsBalance: Int64?
-        if let starsString = object["stars"] as? String,
-           let value = Int64(starsString.trimmingCharacters(in: .whitespaces)), value >= 0 {
-            starsBalance = value
-        }
-
-        var gramValue: Int64 = 0
-        var gramNanos: Int32 = 0
-        var hasGram = false
-        if let gramString = object["gram"] as? String {
-            let normalized = gramString.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-            if let total = Double(normalized), total >= 0.0 {
-                gramValue = Int64(total)
-                gramNanos = Int32(((total - Double(gramValue)) * 1e9).rounded())
-                hasGram = true
-            }
-        }
-
-        var usernames: [String] = []
-        if let rawUsernames = object["usernames"] as? [[String: Any]] {
-            for entry in rawUsernames {
-                guard let name = entry["name"] as? String else {
-                    continue
-                }
-                let trimmed = name.trimmingCharacters(in: CharacterSet(charactersIn: " @\t\n"))
-                if !trimmed.isEmpty && !usernames.contains(trimmed) {
-                    usernames.append(trimmed)
-                }
-            }
-        }
-
-        let isPremium = object["premiumDemo"] as? Bool == true
-        let verification = object["verification"] as? String ?? "Выключена"
-        let isVerified = object["checkDemo"] as? Bool == true
-
-        var phone: String?
-        if let displayNumber = object["displayNumber"] as? String {
-            let digits = displayNumber.filter { $0.isNumber }
-            if !digits.isEmpty {
-                phone = digits
-            }
-        }
-
-        var profileColor: PeerNameColor?
-        switch (object["profileColor"] as? String) ?? "" {
-        case "Синий":
-            profileColor = .blue
-        case "Фиолетовый":
-            profileColor = .violet
-        default:
-            profileColor = nil
-        }
-
-        var address: String?
-        if let value = (object["address"] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty, value != "Не задан" {
-            address = value
-        }
-
-        let badgeFromStatus = object["badgeFromStatus"] as? Bool == true
-
-        var ratingLevel: Int32?
-        if let levelString = (object["level"] as? String)?.trimmingCharacters(in: .whitespaces),
-           let parsed = Int32(levelString), parsed > 0 {
-            ratingLevel = parsed
-        }
-
-        var workStartMinute: Int?
-        var workEndMinute: Int?
-        if let hours = (object["workingHours"] as? String)?.trimmingCharacters(in: .whitespaces), !hours.isEmpty, hours != "Не заданы" {
-            func minuteOfDay(_ value: Substring) -> Int? {
-                let pieces = value.trimmingCharacters(in: .whitespaces).split(separator: ":")
-                guard let hour = Int(pieces.first ?? ""), hour >= 0, hour <= 24 else {
-                    return nil
-                }
-                var result = hour * 60
-                if pieces.count > 1, let minute = Int(pieces[1]), minute >= 0, minute < 60 {
-                    result += minute
-                }
-                return result
-            }
-            let parts = hours.split(separator: "-")
-            if parts.count == 2, let start = minuteOfDay(parts[0]), let end = minuteOfDay(parts[1]), end > start {
-                workStartMinute = start
-                workEndMinute = end
-            }
-        }
-
-        return DogGramSandbox(
-            starsBalance: starsBalance,
-            gramValue: gramValue,
-            gramNanos: gramNanos,
-            hasGram: hasGram,
-            usernames: usernames,
-            isPremium: isPremium,
-            isVerified: isVerified,
-            verification: verification,
-            phone: phone,
-            profileColor: profileColor,
-            address: address,
-            workStartMinute: workStartMinute,
-            workEndMinute: workEndMinute,
-            ratingLevel: ratingLevel,
-            badgeFromStatus: badgeFromStatus
-        )
-    }
-}
-
-/// DogGram-only. Stores an emoji status on the local account record. The real call asks the server,
-/// which refuses it without genuine Premium, so in the sandbox the native picker writes here instead.
-public func applyDogGramSandboxEmojiStatus(account: Account, status: PeerEmojiStatus?) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Void in
-        guard let user = transaction.getPeer(account.peerId) as? TelegramUser else {
-            return
-        }
-        transaction.updatePeersInternal([user.withUpdatedEmojiStatus(status)]) { _, updated in
-            return updated
-        }
-    }
-    |> ignoreValues
-}
-
-/// DogGram-only. Writes the panel's values onto the account's own locally stored user record, so every
-/// real Telegram screen (profile, username rows, name badges) renders them with no per-screen patching.
-/// Nothing is sent to Telegram; this only changes the local database. It is idempotent and writes only
-/// when something actually differs, so it is safe to call repeatedly and from an observer.
-public func applyDogGramSandboxToAccountPeer(account: Account) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Void in
-        guard let sandbox = DogGramSandbox.load(accountId: account.peerId.toInt64()) else {
-            return
-        }
-        guard let user = transaction.getPeer(account.peerId) as? TelegramUser else {
-            return
-        }
-
-        // Keep whatever the account really has, then append the panel's collectible usernames. Matching
-        // by name keeps this idempotent across restarts, when a previously applied one is indistinguishable
-        // from a real one.
-        var updatedUsernames = user.usernames.filter { !sandbox.usernames.contains($0.username) }
-        for name in sandbox.usernames {
-            updatedUsernames.append(TelegramPeerUsername(flags: [.isActive], username: name))
-        }
-
-        var updatedFlags = user.flags
-        if sandbox.isPremium {
-            updatedFlags.insert(.isPremium)
-        } else {
-            updatedFlags.remove(.isPremium)
-        }
-        if sandbox.isVerified {
-            updatedFlags.insert(.isVerified)
-        } else {
-            updatedFlags.remove(.isVerified)
-        }
-
-        // Only give the account a main username when it has none, so a real one is never hidden.
-        var updatedUser = user
-        if (updatedUser.username ?? "").isEmpty, let first = sandbox.usernames.first {
-            updatedUser = updatedUser.withUpdatedUsername(first)
-        }
-        if updatedUsernames != user.usernames {
-            updatedUser = updatedUser.withUpdatedUsernames(updatedUsernames)
-        }
-        if updatedFlags != user.flags {
-            updatedUser = updatedUser.withUpdatedFlags(updatedFlags)
-        }
-
-        let badgeFileId: Int64? = sandbox.badgeFromStatus ? updatedUser.emojiStatus?.fileId : nil
-        if updatedUser.verificationIconFileId != badgeFileId {
-            updatedUser = updatedUser.withUpdatedVerificationIconFileId(badgeFileId)
-        }
-
-        if let phone = sandbox.phone, updatedUser.phone != phone {
-            updatedUser = updatedUser.withUpdatedPhone(phone)
-        }
-
-        // The panel's profile colour drives both the profile header and the name colour, which is what
-        // Telegram's own colour picker sets together.
-        if let profileColor = sandbox.profileColor {
-            if updatedUser.profileColor != profileColor {
-                updatedUser = updatedUser.withUpdatedProfileColor(profileColor)
-            }
-            if updatedUser.nameColor != .preset(profileColor) {
-                updatedUser = updatedUser.withUpdatedNameColor(.preset(profileColor))
-            }
-        }
-
-        if updatedUser !== user {
-            transaction.updatePeersInternal([updatedUser]) { _, updated in
-                return updated
-            }
-        }
-
-        // The address and working hours are Telegram's own business fields, which live in the cached
-        // user data rather than on the peer.
-        if sandbox.address != nil || sandbox.workStartMinute != nil || sandbox.ratingLevel != nil || sandbox.hasGram {
-            transaction.updatePeerCachedData(peerIds: Set([account.peerId])) { _, current in
-                guard let cached = current as? CachedUserData else {
-                    return current
-                }
-                var updated = cached
-                if let address = sandbox.address {
-                    updated = updated.withUpdatedBusinessLocation(TelegramBusinessLocation(address: address, coordinates: nil))
-                }
-                if let start = sandbox.workStartMinute, let end = sandbox.workEndMinute {
-                    var intervals: [TelegramBusinessHours.WorkingTimeInterval] = []
-                    for day in 0 ..< 7 {
-                        intervals.append(TelegramBusinessHours.WorkingTimeInterval(startMinute: day * 24 * 60 + start, endMinute: day * 24 * 60 + end))
-                    }
-                    updated = updated.withUpdatedBusinessHours(TelegramBusinessHours(timezoneId: TimeZone.current.identifier, weeklyTimeIntervals: intervals))
-                }
-                // The GRAM wallet card is a real field in this fork, so the panel's GRAM balance fills it
-                // in rather than only driving the TON balance. The address is derived from the account id,
-                // so it stays the same across launches.
-                if sandbox.hasGram {
-                    var addressBody = String(UInt64(bitPattern: account.peerId.toInt64()), radix: 36, uppercase: true)
-                    while addressBody.count < 46 {
-                        addressBody += "0"
-                    }
-                    let gramAddress = "UQ" + String(addressBody.prefix(46))
-                    let nanoBalance = sandbox.gramValue * 1000000000 + Int64(sandbox.gramNanos)
-                    updated = updated.withUpdatedGramAddress(gramAddress)
-                    updated = updated.withUpdatedWalletCard(WalletCard(address: gramAddress, balance: nanoBalance, stickers: []))
-                }
-                // The rating sits at the start of the chosen level, so the progress bar reads correctly.
-                if let ratingLevel = sandbox.ratingLevel {
-                    let starsPerLevel: Int64 = 1000
-                    let levelStars = Int64(ratingLevel) * starsPerLevel
-                    updated = updated.withUpdatedStarRating(TelegramStarRating(level: ratingLevel, currentLevelStars: levelStars, stars: levelStars, nextLevelStars: levelStars + starsPerLevel))
-                }
-                return updated
-            }
-        }
-    }
-    |> ignoreValues
 }

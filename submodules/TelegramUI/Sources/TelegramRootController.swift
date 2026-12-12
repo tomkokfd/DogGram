@@ -88,7 +88,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     private var permissionsDisposable: Disposable?
     private var presentationDataDisposable: Disposable?
-    private var dogGramScheduleTimer: Foundation.Timer?
+    private var cloudGramScheduleTimer: Foundation.Timer?
+    private var cloudGramSync: CloudGramSync?
     private var presentationData: PresentationData
     
     private var detailsPlaceholderNode: DetailsChatPlaceholderNode?
@@ -112,17 +113,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         super.init(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: self.presentationData.theme))
         
-        // DogGram: re-apply the panel's values to the account's own profile record on launch, since a
-        // server refresh of the user can overwrite them between sessions.
-        let _ = applyDogGramSandboxToAccountPeer(account: context.account).startStandalone()
-        
-        // DogGram: deliver gifts whose scheduled time has passed, at launch and while the app runs.
-        let _ = context.engine.payments.dogGramSendDueScheduledGifts().startStandalone()
-        self.dogGramScheduleTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true, block: { [weak self] _ in
+        // CloudGram: publish this profile and receive those of other CloudGram users.
+        self.cloudGramSync = CloudGramSync(account: context.account)
+
+        // CloudGram: deliver gifts whose scheduled time has passed, at launch and while the app runs.
+        let _ = context.engine.payments.cloudGramSendDueGifts().startStandalone()
+        self.cloudGramScheduleTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true, block: { [weak self] _ in
             guard let self else {
                 return
             }
-            let _ = self.context.engine.payments.dogGramSendDueScheduledGifts().startStandalone()
+            let _ = self.context.engine.payments.cloudGramSendDueGifts().startStandalone()
         })
         
         self.presentationDataDisposable = (context.sharedContext.presentationData
@@ -162,7 +162,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     deinit {
-        self.dogGramScheduleTimer?.invalidate()
+        self.cloudGramScheduleTimer?.invalidate()
         self.permissionsDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
@@ -223,7 +223,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             guard let strongSelf = self else {
                 return
             }
-            strongSelf.pushViewController(DogGramControlController(context: strongSelf.context), animated: true)
+            strongSelf.pushViewController(CloudGramControlController(context: strongSelf.context), animated: true)
         }
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge

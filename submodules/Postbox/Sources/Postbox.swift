@@ -571,6 +571,12 @@ public final class Transaction {
         return result
     }
     
+    /// Re-delivers these peers to open views after `PostboxDisplayOverlay` changed what they look like.
+    public func refreshDisplayOverlay(peerIds: Set<PeerId>) {
+        assert(!self.disposed)
+        self.postbox?.refreshDisplayOverlay(peerIds: peerIds)
+    }
+    
     public func updatePeerCachedData(peerIds: Set<PeerId>, update: (PeerId, CachedPeerData?) -> CachedPeerData?) {
         assert(!self.disposed)
         self.postbox?.updatePeerCachedData(peerIds: peerIds, update: update)
@@ -2990,10 +2996,10 @@ final class PostboxImpl {
     
     fileprivate func updatePeers(_ peers: [Peer], update: (Peer?, Peer) -> Peer?) {
         for peer in peers {
-            let currentPeer = self.peerTable.get(peer.id)
+            let currentPeer = self.peerTable.getStored(peer.id)
             if let updatedPeer = update(currentPeer, peer) {
                 self.peerTable.set(updatedPeer)
-                self.currentUpdatedPeers[updatedPeer.id] = updatedPeer
+                self.currentUpdatedPeers[updatedPeer.id] = PostboxDisplayOverlay.peer?(updatedPeer) ?? updatedPeer
                 var previousIndexNameWasEmpty = true
                 
                 if let currentPeer = currentPeer {
@@ -3122,10 +3128,22 @@ final class PostboxImpl {
     
     fileprivate func updatePeerCachedData(peerIds: Set<PeerId>, update: (PeerId, CachedPeerData?) -> CachedPeerData?) {
         for peerId in peerIds {
-            let currentData = self.cachedPeerDataTable.get(peerId)
+            let currentData = self.cachedPeerDataTable.getStored(peerId)
             if let updatedData = update(peerId, currentData) {
                 self.cachedPeerDataTable.set(id: peerId, data: updatedData)
-                self.currentUpdatedCachedPeerData[peerId] = (currentData, updatedData)
+                let currentShown = currentData.flatMap { PostboxDisplayOverlay.cachedPeerData?(peerId, $0) ?? $0 }
+                self.currentUpdatedCachedPeerData[peerId] = (currentShown, PostboxDisplayOverlay.cachedPeerData?(peerId, updatedData) ?? updatedData)
+            }
+        }
+    }
+    
+    fileprivate func refreshDisplayOverlay(peerIds: Set<PeerId>) {
+        for peerId in peerIds {
+            if let peer = self.peerTable.get(peerId) {
+                self.currentUpdatedPeers[peerId] = peer
+            }
+            if let data = self.cachedPeerDataTable.get(peerId) {
+                self.currentUpdatedCachedPeerData[peerId] = (nil, data)
             }
         }
     }

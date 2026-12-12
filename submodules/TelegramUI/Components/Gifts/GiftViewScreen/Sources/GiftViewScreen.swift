@@ -2461,7 +2461,9 @@ private final class GiftViewSheetContent: CombinedComponent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: presentationData.dateTimeFormat))"
             
-            if let resellTooEarlyTimestamp = self.resellTooEarlyTimestamp {
+            // CloudGram needs neither the server's payment form nor its resale cooldown.
+            let isSandbox = self.context.engine.payments.cloudGramIsSandbox
+            if !isSandbox, let resellTooEarlyTimestamp = self.resellTooEarlyTimestamp {
                 let dateString = stringForFullDate(timestamp: resellTooEarlyTimestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 let alertController = textAlertController(
                     context: context,
@@ -2476,7 +2478,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return
             }
             
-            guard let _ = self.buyForm else {
+            guard isSandbox || self.buyForm != nil else {
                 let alertController = textAlertController(
                     context: context,
                     title: nil,
@@ -2687,9 +2689,6 @@ private final class GiftViewSheetContent: CombinedComponent {
                         return
                     }
                     upgradeGiftImpl = { formId, keepOriginalInfo in
-                        if let sandboxUpgrade = self.context.engine.payments.dogGramSandboxUpgradeGift(gift: arguments.gift, reference: reference, keepOriginalInfo: keepOriginalInfo) {
-                            return sandboxUpgrade
-                        }
                         return self.context.engine.payments.upgradeStarGift(formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
                     }
                 }
@@ -2785,7 +2784,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                 })
             }
             
-            if let upgradeStars = arguments.upgradeStars, upgradeStars > 0 {
+            if self.context.engine.payments.cloudGramIsSandbox {
+                proceed(nil)
+            } else if let upgradeStars = arguments.upgradeStars, upgradeStars > 0 {
                 proceed(nil)
             } else if let upgradeForm = self.upgradeForm, let price = upgradeForm.invoice.prices.first?.amount {
                 if starsState.balance < StarsAmount(value: price, nanos: 0) {
@@ -6062,9 +6063,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                 buyString += "  \(currencySymbol) \(currencyAmount)"
                 
                 var buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : buyString
-                // DogGram: the sandbox sends a gift for free, so the button says that instead of naming a
+                // CloudGram: the sandbox sends a gift for free, so the button says that instead of naming a
                 // price, and the "equals to" subtitle has nothing left to say.
-                if DogGramSandbox.load(accountId: component.context.account.peerId.toInt64()) != nil {
+                if component.context.engine.payments.cloudGramIsSandbox {
                     buttonTitle = "Отправить подарок"
                     buttonAttributedSubtitleString = nil
                 }

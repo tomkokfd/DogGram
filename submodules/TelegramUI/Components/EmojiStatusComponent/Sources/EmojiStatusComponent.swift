@@ -19,6 +19,7 @@ import TelegramUIPreferences
 /// The badges `EmojiStatusComponent` draws itself, drawn once per look rather than once per view: list and feed rows
 /// create a view per row as they scroll in, and every draw decoded the asset-catalog masks on the main thread.
 private enum EmojiStatusBadgeKey: Hashable {
+    case cloudGram(major: Bool, color: UIColor)
     case verified(fillColor: UIColor, foregroundColor: UIColor, imageNamePrefix: String)
     case text(color: UIColor, string: String)
 }
@@ -60,6 +61,74 @@ private let emojiStatusPremiumBadge: UIImage? = {
         }
     }, opaque: false)?.withRenderingMode(.alwaysTemplate)
 }()
+
+/// CloudGram's "Major" (crown) and "Hold" (sparkle) badges: a blue eight-point seal with a cut-out mark.
+/// Drawn here so that every place showing a bot verification icon shows them the same way.
+private func cloudGramBadgeImage(fileId: Int64, color: UIColor) -> UIImage? {
+    let major: Bool
+    if fileId == CloudGramBadge.majorFileId {
+        major = true
+    } else if fileId == CloudGramBadge.holdFileId {
+        major = false
+    } else {
+        return nil
+    }
+    return cachedEmojiStatusBadge(.cloudGram(major: major, color: color), generate: {
+        return generateImage(CGSize(width: 32.0, height: 32.0), contextGenerator: { size, context in
+            context.clear(CGRect(origin: CGPoint(), size: size))
+            UIGraphicsPushContext(context)
+            defer {
+                UIGraphicsPopContext()
+            }
+            // The geometry is measured in a 630-unit square centred on the badge.
+            context.translateBy(x: size.width / 2.0, y: size.height / 2.0)
+            context.scaleBy(x: size.width / 630.0, y: size.height / 630.0)
+
+            color.setFill()
+            UIBezierPath(roundedRect: CGRect(x: -218.0, y: -218.0, width: 436.0, height: 436.0), cornerRadius: 36.0).fill()
+            for i in 0 ..< 4 {
+                let tip = UIBezierPath()
+                tip.move(to: CGPoint(x: -104.0, y: -209.0))
+                tip.addLine(to: CGPoint(x: -28.0, y: -275.0))
+                tip.addQuadCurve(to: CGPoint(x: 28.0, y: -275.0), controlPoint: CGPoint(x: 0.0, y: -301.0))
+                tip.addLine(to: CGPoint(x: 104.0, y: -209.0))
+                tip.close()
+                tip.apply(CGAffineTransform(rotationAngle: CGFloat(i) * CGFloat.pi / 2.0))
+                tip.fill()
+            }
+
+            let mark = UIBezierPath()
+            if major {
+                mark.move(to: CGPoint(x: -130.0, y: -72.0))
+                mark.addQuadCurve(to: CGPoint(x: -104.0, y: -80.0), controlPoint: CGPoint(x: -127.0, y: -90.0))
+                mark.addLine(to: CGPoint(x: -50.0, y: -42.0))
+                mark.addLine(to: CGPoint(x: -20.0, y: -103.0))
+                mark.addQuadCurve(to: CGPoint(x: 20.0, y: -103.0), controlPoint: CGPoint(x: 0.0, y: -130.0))
+                mark.addLine(to: CGPoint(x: 50.0, y: -42.0))
+                mark.addLine(to: CGPoint(x: 104.0, y: -80.0))
+                mark.addQuadCurve(to: CGPoint(x: 130.0, y: -68.0), controlPoint: CGPoint(x: 133.0, y: -88.0))
+                mark.addLine(to: CGPoint(x: 114.0, y: 74.0))
+                mark.addQuadCurve(to: CGPoint(x: 70.0, y: 114.0), controlPoint: CGPoint(x: 108.0, y: 114.0))
+                mark.addLine(to: CGPoint(x: -70.0, y: 114.0))
+                mark.addQuadCurve(to: CGPoint(x: -114.0, y: 74.0), controlPoint: CGPoint(x: -108.0, y: 114.0))
+                mark.close()
+            } else {
+                mark.move(to: CGPoint(x: -12.0, y: -136.0))
+                mark.addQuadCurve(to: CGPoint(x: 12.0, y: -136.0), controlPoint: CGPoint(x: 0.0, y: -158.0))
+                mark.addCurve(to: CGPoint(x: 136.0, y: -12.0), controlPoint1: CGPoint(x: 28.0, y: -46.0), controlPoint2: CGPoint(x: 46.0, y: -28.0))
+                mark.addQuadCurve(to: CGPoint(x: 136.0, y: 12.0), controlPoint: CGPoint(x: 158.0, y: 0.0))
+                mark.addCurve(to: CGPoint(x: 12.0, y: 136.0), controlPoint1: CGPoint(x: 46.0, y: 28.0), controlPoint2: CGPoint(x: 28.0, y: 46.0))
+                mark.addQuadCurve(to: CGPoint(x: -12.0, y: 136.0), controlPoint: CGPoint(x: 0.0, y: 158.0))
+                mark.addCurve(to: CGPoint(x: -136.0, y: 12.0), controlPoint1: CGPoint(x: -28.0, y: 46.0), controlPoint2: CGPoint(x: -46.0, y: 28.0))
+                mark.addQuadCurve(to: CGPoint(x: -136.0, y: -12.0), controlPoint: CGPoint(x: -158.0, y: 0.0))
+                mark.addCurve(to: CGPoint(x: -12.0, y: -136.0), controlPoint1: CGPoint(x: -46.0, y: -28.0), controlPoint2: CGPoint(x: -28.0, y: -46.0))
+                mark.close()
+            }
+            context.setBlendMode(.clear)
+            mark.fill(with: .clear, alpha: 1.0)
+        }, opaque: false)
+    })
+}
 
 public final class EmojiStatusComponent: Component {
     public typealias EnvironmentType = Empty
@@ -178,6 +247,25 @@ public final class EmojiStatusComponent: Component {
         self.action = action
         self.emojiFileUpdated = emojiFileUpdated
         self.tag = tag
+    }
+    
+    fileprivate func withContent(_ content: Content) -> EmojiStatusComponent {
+        return EmojiStatusComponent(
+            postbox: self.postbox,
+            energyUsageSettings: self.energyUsageSettings,
+            resolveInlineStickers: self.resolveInlineStickers,
+            animationCache: self.animationCache,
+            animationRenderer: self.animationRenderer,
+            content: content,
+            particleColor: self.particleColor,
+            size: self.size,
+            roundMask: self.roundMask,
+            isVisibleForAnimations: self.isVisibleForAnimations,
+            useSharedAnimation: self.useSharedAnimation,
+            action: self.action,
+            emojiFileUpdated: self.emojiFileUpdated,
+            tag: self.tag
+        )
     }
     
     public func withVisibleForAnimations(_ isVisibleForAnimations: Bool) -> EmojiStatusComponent {
@@ -332,6 +420,11 @@ public final class EmojiStatusComponent: Component {
         
         func update(component: EmojiStatusComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {
             let availableSize = component.size ?? availableSize
+            
+            var component = component
+            if case let .animation(animationContent, _, _, themeColor, _) = component.content, let badge = cloudGramBadgeImage(fileId: animationContent.fileId.id, color: themeColor ?? UIColor(rgb: 0x007dff)) {
+                component = component.withContent(.image(image: badge, tintColor: nil))
+            }
             
             self.state = state
             

@@ -200,104 +200,8 @@ public extension TelegramEngine {
             return _internal_displayStarGift(account: self.account, peerId: peerId, slug: slug)
         }
 
-        // DogGram sandbox: a market "buy" is a free visual send. Nothing is charged, and nothing is sent
-        // to Telegram -- the gift is written as a local message, so only this client ever sees it. The gift
-        // itself is looked up by slug, which is a plain read and needs no payment.
-        public func dogGramSandboxSendGiftBySlug(slug: String, peerId: EnginePeer.Id, text: String?, entities: [MessageTextEntity]?, hideName: Bool) -> Signal<Never, BuyStarGiftError>? {
-            guard DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil else {
-                return nil
-            }
-            let payments = self
-            return _internal_getUniqueStarGift(account: self.account, slug: slug)
-            |> map { gift -> StarGift.UniqueGift? in
-                return gift
-            }
-            |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { uniqueGift -> Signal<Never, NoError> in
-                guard let uniqueGift else {
-                    return .complete()
-                }
-                return payments.dogGramAddLocalGiftMessage(peerId: peerId, gift: .unique(uniqueGift), text: text ?? "", entities: entities ?? [], hideName: hideName)
-            }
-            |> castError(BuyStarGiftError.self)
-        }
-        
         public func buyStarGift(slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
-            if let sandboxSend = self.dogGramSandboxSendGiftBySlug(slug: slug, peerId: peerId, text: text, entities: entities, hideName: hideName) {
-                return sandboxSend
-            }
             return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
-        }
-        
-        // DogGram sandbox: turn a generic gift into a unique (NFT) one locally, paid with the panel's
-        // visual Stars. The attributes come from the real upgrade preview, which is a plain read, so the
-        // result looks like a genuine upgrade without any real payment. Returns nil off the sandbox.
-        public func dogGramSandboxUpgradeGift(gift: StarGift, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>? {
-            guard DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil else {
-                return nil
-            }
-            guard case let .generic(genericGift) = gift else {
-                return nil
-            }
-            let account = self.account
-            let accountPeerId = account.peerId
-            if let upgradeStars = genericGift.upgradeStars {
-                dogGramDeductDemoStars(accountId: accountPeerId.toInt64(), amount: upgradeStars)
-            }
-            return _internal_starGiftUpgradePreview(account: account, giftId: genericGift.id)
-            |> castError(UpgradeStarGiftError.self)
-            |> map { preview -> ProfileGiftsContext.State.StarGift in
-                let uniqueGift = StarGift.UniqueGift(
-                    id: Int64.random(in: 1 ... Int64.max),
-                    giftId: genericGift.id,
-                    title: genericGift.title ?? "Gift",
-                    number: 1,
-                    slug: "doggram\(Int64.random(in: 100000 ... 999999))",
-                    owner: .peerId(accountPeerId),
-                    attributes: preview?.attributes ?? [],
-                    availability: StarGift.UniqueGift.Availability(issued: 1, total: 1),
-                    giftAddress: nil,
-                    resellAmounts: nil,
-                    resellForTonOnly: false,
-                    releasedBy: genericGift.releasedBy,
-                    valueAmount: nil,
-                    valueCurrency: nil,
-                    valueUsdAmount: nil,
-                    flags: [],
-                    themePeerId: nil,
-                    peerColor: nil,
-                    hostPeerId: nil,
-                    minOfferStars: nil,
-                    craftChancePermille: nil
-                )
-                return ProfileGiftsContext.State.StarGift(
-                    gift: .unique(uniqueGift),
-                    reference: reference,
-                    fromPeer: nil,
-                    date: Int32(Date().timeIntervalSince1970),
-                    text: nil,
-                    entities: nil,
-                    nameHidden: false,
-                    savedToProfile: true,
-                    pinnedToTop: false,
-                    convertStars: nil,
-                    canUpgrade: false,
-                    canExportDate: nil,
-                    upgradeStars: nil,
-                    transferStars: nil,
-                    canTransferDate: nil,
-                    canResaleDate: nil,
-                    collectionIds: nil,
-                    prepaidUpgradeHash: nil,
-                    upgradeSeparate: false,
-                    dropOriginalDetailsStars: nil,
-                    number: nil,
-                    isRefunded: false,
-                    canCraftAt: nil
-                )
-            }
         }
         
         public func upgradeStarGift(formId: Int64?, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
@@ -360,28 +264,28 @@ public extension TelegramEngine {
             return _internal_getStarGiftUpgradeAttributes(account: self.account, giftId: giftId)
         }
 
-        // DogGram-only: insert a LOCAL gift service message into the chat with `peerId`, so a visual gift
-        // (paid with the demo Stars balance) appears as an outgoing gift bubble. Nothing is sent to the server.
-        // Sends every queued gift whose time has come. Safe to call repeatedly.
-        public func dogGramSendDueScheduledGifts() -> Signal<Never, NoError> {
-            let accountId = self.account.peerId.toInt64()
-            let now = Int32(Date().timeIntervalSince1970)
-            let items = DogGramGiftSchedule.load(accountId: accountId)
-            let due = items.filter { $0.timestamp <= now }
-            guard !due.isEmpty else {
-                return .complete()
-            }
-            DogGramGiftSchedule.save(accountId: accountId, items: items.filter { $0.timestamp > now })
-            var signal: Signal<Never, NoError> = .complete()
-            for item in due {
-                signal = signal
-                |> then(self.dogGramAddLocalGiftMessage(peerId: EnginePeer.Id(item.peerId), gift: item.gift, text: item.text, entities: [], hideName: item.hideName))
-            }
-            return signal
+
+        /// True once this account uses CloudGram: gifts and purchases then never reach Telegram.
+        public var cloudGramIsSandbox: Bool {
+            return CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64())
         }
-        
-        public func dogGramAddLocalGiftMessage(peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
-            return dogGramDeliverOrQueueGift(account: self.account, peerId: peerId, gift: gift, text: text, entities: entities, hideName: hideName)
+
+        /// The GRAM balance set in the CloudGram panel, in nano units.
+        public var cloudGramGramBalance: Int64? {
+            return CloudGramStore.shared.balance(accountId: self.account.peerId.toInt64(), ton: true)?.value
+        }
+
+        /// Sends a gift for free; it exists only in CloudGram.
+        public func cloudGramSendGift(peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
+            return cloudGramDeliverGift(account: self.account, peerId: peerId, gift: gift, text: text, entities: entities, hideName: hideName)
+        }
+
+        public func cloudGramSendDueGifts() -> Signal<Never, NoError> {
+            return cloudGramDeliverDueGifts(account: self.account)
+        }
+
+        public func cloudGramAddGiftBySlug(slug: String) -> Signal<Bool, NoError> {
+            return cloudGramImportGift(account: self.account, slug: slug)
         }
     }
 }
@@ -402,108 +306,4 @@ public extension TelegramEngineUnauthorized {
             return _internal_sendAppStoreReceipt(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager, receipt: receipt, purpose: purpose)
         }
     }
-}
-
-
-/// DogGram-only. A gift the panel queued for later. The gift itself is stored, so nothing has to be
-/// fetched again when its time comes, and generic and unique gifts are handled the same way.
-public struct DogGramScheduledGift: Codable {
-    public let peerId: Int64
-    public let gift: StarGift
-    public let text: String
-    public let hideName: Bool
-    public let timestamp: Int32
-
-    public init(peerId: Int64, gift: StarGift, text: String, hideName: Bool, timestamp: Int32) {
-        self.peerId = peerId
-        self.gift = gift
-        self.text = text
-        self.hideName = hideName
-        self.timestamp = timestamp
-    }
-}
-
-/// DogGram-only storage for queued gifts and for the send date chosen just before picking a gift.
-public enum DogGramGiftSchedule {
-    private static func queueKey(accountId: Int64) -> String {
-        return "DogGram.ScheduledGifts.v1.\(accountId)"
-    }
-
-    private static func pendingKey(accountId: Int64) -> String {
-        return "DogGram.PendingSendDate.v1.\(accountId)"
-    }
-
-    public static func setPendingDate(accountId: Int64, timestamp: Int32?) {
-        let key = pendingKey(accountId: accountId)
-        if let timestamp {
-            UserDefaults.standard.set(Int(timestamp), forKey: key)
-        } else {
-            UserDefaults.standard.removeObject(forKey: key)
-        }
-    }
-
-    /// Reads the chosen date without clearing it.
-    public static func pendingDate(accountId: Int64) -> Int32? {
-        guard let value = UserDefaults.standard.object(forKey: pendingKey(accountId: accountId)) as? Int else {
-            return nil
-        }
-        return Int32(clamping: value)
-    }
-
-    public static func queuedCount(accountId: Int64) -> Int {
-        return load(accountId: accountId).count
-    }
-
-    /// Reads the chosen date and clears it, so it applies to exactly one gift.
-    public static func takePendingDate(accountId: Int64) -> Int32? {
-        let key = pendingKey(accountId: accountId)
-        guard let value = UserDefaults.standard.object(forKey: key) as? Int else {
-            return nil
-        }
-        UserDefaults.standard.removeObject(forKey: key)
-        return Int32(clamping: value)
-    }
-
-    public static func load(accountId: Int64) -> [DogGramScheduledGift] {
-        guard let data = UserDefaults.standard.data(forKey: queueKey(accountId: accountId)),
-              let items = try? JSONDecoder().decode([DogGramScheduledGift].self, from: data) else {
-            return []
-        }
-        return items
-    }
-
-    public static func save(accountId: Int64, items: [DogGramScheduledGift]) {
-        let key = queueKey(accountId: accountId)
-        if items.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else if let data = try? JSONEncoder().encode(items) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
-    }
-
-    public static func enqueue(accountId: Int64, item: DogGramScheduledGift) {
-        var items = load(accountId: accountId)
-        items.append(item)
-        save(accountId: accountId, items: items)
-    }
-}
-
-
-/// DogGram-only. The single place every visual gift send goes through, so a chosen send date is
-/// honoured exactly once and every path (market, resale, setup screen, queue) behaves the same.
-/// The message is local, which is why only this client ever sees the gift.
-func dogGramDeliverOrQueueGift(account: Account, peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
-    let accountId = account.peerId.toInt64()
-    if let scheduledAt = DogGramGiftSchedule.takePendingDate(accountId: accountId), scheduledAt > Int32(Date().timeIntervalSince1970) {
-        DogGramGiftSchedule.enqueue(accountId: accountId, item: DogGramScheduledGift(peerId: peerId.toInt64(), gift: gift, text: text, hideName: hideName, timestamp: scheduledAt))
-        return .complete()
-    }
-    return account.postbox.transaction { transaction -> Void in
-        let accountPeerId = account.peerId
-        let timestamp = Int32(Date().timeIntervalSince1970)
-        let action = TelegramMediaAction(action: .starGift(gift: gift, convertStars: nil, text: text.isEmpty ? nil : text, entities: entities.isEmpty ? nil : entities, nameHidden: hideName, savedToProfile: false, converted: false, upgraded: false, canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: nil, senderId: accountPeerId, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: peerId, number: nil))
-        let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: Int64.random(in: Int64.min ... Int64.max), groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [], media: [action])
-        let _ = transaction.addMessages([message], location: .Random)
-    }
-    |> ignoreValues
 }

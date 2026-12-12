@@ -1,0 +1,83 @@
+import Foundation
+import Postbox
+
+public struct CloudGramUsername: Codable, Equatable {
+    public let name: String
+    public let price: String
+    public let currency: String
+    public let date: Int32
+
+    public init(name: String, price: String, currency: String, date: Int32) {
+        self.name = name
+        self.price = price
+        self.currency = currency
+        self.date = date
+    }
+}
+
+/// A gift that exists only in CloudGram: bought, upgraded or added from a link inside the sandbox.
+public struct CloudGramGift: Codable, Equatable {
+    /// Negative, so it can never collide with a server saved-gift id.
+    public var id: Int64
+    public var gift: StarGift
+    public var date: Int32
+    public var fromPeerId: Int64?
+    public var text: String?
+    public var hideName: Bool
+    public var savedToProfile: Bool
+    public var pinned: Bool
+}
+
+/// Everything about a profile that CloudGram shows on top of Telegram's own data. The same value is used
+/// for the own account and, after syncing, for every other CloudGram user.
+public struct CloudGramProfile: Codable, Equatable {
+    public var premium: Bool = false
+    public var check: Bool = false
+    /// "Major", "Hold" or nil.
+    public var verification: String?
+    public var badgeFromStatus: Bool = false
+    public var usernames: [CloudGramUsername] = []
+    public var phone: String?
+    public var nameColor: Int32?
+    public var backgroundEmojiId: Int64?
+    public var profileColor: Int32?
+    public var profileBackgroundEmojiId: Int64?
+    public var collectibleColor: PeerCollectibleColor?
+    public var colorsOverridden: Bool = false
+    public var emojiStatus: PeerEmojiStatus?
+    public var emojiStatusOverridden: Bool = false
+    public var address: String?
+    public var workStartMinute: Int?
+    public var workEndMinute: Int?
+    public var ratingLevel: Int32?
+    /// GRAM wallet card balance in nano units.
+    public var gramNano: Int64?
+    public var gifts: [CloudGramGift] = []
+
+    public init() {
+    }
+}
+
+/// The part of the sandbox that is not edited in the panel but changed from Telegram's own screens.
+struct CloudGramLocalState: Codable, Equatable {
+    var emojiStatus: PeerEmojiStatus?
+    var emojiStatusOverridden: Bool = false
+    var nameColor: Int32?
+    var backgroundEmojiId: Int64?
+    var profileColor: Int32?
+    var profileBackgroundEmojiId: Int64?
+    var collectibleColor: PeerCollectibleColor?
+    var colorsOverridden: Bool = false
+    var gifts: [CloudGramGift] = []
+    /// Gifts this account sent to other people, keyed by the recipient. Local only.
+    var sentGifts: [String: [CloudGramGift]] = [:]
+    /// Real gifts that were transferred or converted inside the sandbox.
+    var hiddenReferences: [StarGiftReference] = []
+}
+
+/// Custom emoji ids that stand for the built-in "Major" and "Hold" badges. `EmojiStatusComponent` draws
+/// them itself, so every screen that shows a bot verification icon shows them too.
+public enum CloudGramBadge {
+    public static let majorFileId: Int64 = Int64.min + 101
+    public static let holdFileId: Int64 = Int64.min + 102
+}

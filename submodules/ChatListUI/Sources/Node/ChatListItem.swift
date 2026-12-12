@@ -3791,6 +3791,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                 currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
                             }
                             
+                            // The check doesn't replace the Premium star: the star keeps the status place before it.
+                            if peer.isVerified, case .premium = currentCredibilityIconContent {
+                                currentStatusIconContent = currentCredibilityIconContent
+                            }
                             if peer.isVerified {
                                 currentCredibilityIconContent = .verified(fillColor: item.presentationData.theme.list.itemCheckColors.fillColor, foregroundColor: item.presentationData.theme.list.itemCheckColors.foregroundColor, sizeType: .compact)
                             }
@@ -3822,6 +3826,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         currentCredibilityIconContent = .premium(color: item.presentationData.theme.list.itemAccentColor)
                     }
                     
+                    // The check doesn't replace the Premium star: the star keeps the status place before it.
+                    if peer.isVerified, case .premium = currentCredibilityIconContent {
+                        currentStatusIconContent = currentCredibilityIconContent
+                    }
                     if peer.isVerified {
                         currentCredibilityIconContent = .verified(fillColor: item.presentationData.theme.list.itemCheckColors.fillColor, foregroundColor: item.presentationData.theme.list.itemCheckColors.foregroundColor, sizeType: .compact)
                     }

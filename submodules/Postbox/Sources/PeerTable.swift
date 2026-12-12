@@ -27,7 +27,7 @@ final class PeerTable: Table {
     }
     
     func set(_ peer: Peer) {
-        let previous = self.get(peer.id)
+        let previous = self.getStored(peer.id)
         self.cachedPeers[peer.id] = peer
         if self.updatedInitialPeers[peer.id] == nil {
             self.updatedInitialPeers[peer.id] = previous
@@ -35,6 +35,14 @@ final class PeerTable: Table {
     }
     
     func get(_ id: PeerId) -> Peer? {
+        guard let peer = self.getStored(id) else {
+            return nil
+        }
+        return PostboxDisplayOverlay.peer?(peer) ?? peer
+    }
+    
+    /// The peer exactly as it is stored, without the display overlay. Use this for read-modify-write.
+    func getStored(_ id: PeerId) -> Peer? {
         if let peer = self.cachedPeers[id] {
             return peer
         }

@@ -1095,7 +1095,7 @@ func peerInfoScreenSettingsData(context: AccountContext, peerId: EnginePeer.Id, 
             hasPassport: hasPassport,
             hasWatchApp: false,
             enableQRLogin: enableQRLogin,
-            walletBalance: walletBalance
+            walletBalance: context.engine.payments.cloudGramGramBalance ?? walletBalance
         )
         
         return PeerInfoScreenData(
@@ -1824,7 +1824,7 @@ func peerInfoScreenData(
                         managedByBot: managedByBot,
                         businessConnectedBot: businessConnectedBot,
                         sharedMediaPeer: sharedMediaPeer,
-                        walletBalance: walletBalance,
+                        walletBalance: context.engine.payments.cloudGramGramBalance ?? walletBalance,
                         agentSettingsContext: agentSettingsContext,
                         agentState: agentState
                     )

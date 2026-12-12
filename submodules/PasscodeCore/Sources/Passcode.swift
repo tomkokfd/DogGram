@@ -32,7 +32,7 @@ public final class PasscodeEnvironment: @unchecked Sendable {
     private var resolvedPrivateAccessGroup: String?
     private var _usesDefaultSharedKeychainAccessGroup = false
 
-    /// Dog Gram: set when the app runs without its app group entitlement (sideloaded with a free
+    /// CloudGram: set when the app runs without its app group entitlement (sideloaded with a free
     /// Apple ID). Shared passcode items then use the app's default keychain access group, since the
     /// `group.` access group would fail with errSecMissingEntitlement.
     public var usesDefaultSharedKeychainAccessGroup: Bool {

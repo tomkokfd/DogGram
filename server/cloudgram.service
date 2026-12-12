@@ -1,0 +1,20 @@
+[Unit]
+Description=CloudGram profile server
+After=network.target
+
+[Service]
+User=cloudgram
+WorkingDirectory=/var/lib/cloudgram
+StateDirectory=cloudgram
+EnvironmentFile=/etc/cloudgram.env
+ExecStart=/usr/bin/python3 /opt/cloudgram/cloudgram_server.py
+Restart=always
+RestartSec=5
+MemoryMax=80M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

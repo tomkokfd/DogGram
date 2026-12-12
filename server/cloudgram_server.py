@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""CloudGram profile server: stores each user's visual profile and hands out the changes.
+
+PUT /v1/profile          {"id": int, "token": str, "profile": object or null}
+GET /v1/profiles?since=N {"rev": int, "items": [{"id": int, "profile": object or null}], "more": bool}
+
+The first publisher of an id binds it to its token.
+"""
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PORT = int(os.environ.get("CLOUDGRAM_PORT", "8790"))
+KEY = os.environ["CLOUDGRAM_KEY"]
+DB_PATH = os.environ.get("CLOUDGRAM_DB", "cloudgram.db")
+MAX_BODY = 1_500_000
+PAGE_BYTES = 3_000_000
+MAX_PROFILES = 5000
+REQUESTS_PER_MINUTE = 120
+
+lock = threading.Lock()
+slots = threading.BoundedSemaphore(8)
+hits = {}
+
+db = sqlite3.connect(DB_PATH, check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY, token TEXT NOT NULL, profile TEXT, rev INTEGER NOT NULL)")
+db.execute("CREATE INDEX IF NOT EXISTS profiles_rev ON profiles (rev)")
+db.commit()
+
+
+def limited(address):
+    now = int(time.time() // 60)
+    with lock:
+        if len(hits) > 10000:
+            hits.clear()
+        minute, count = hits.get(address, (now, 0))
+        if minute != now:
+            minute, count = now, 0
+        hits[address] = (minute, count + 1)
+        return count >= REQUESTS_PER_MINUTE
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 20
+
+    def log_message(self, format, *args):
+        pass
+
+    def reply(self, status, value):
+        body = json.dumps(value, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        if limited(self.client_address[0]):
+            self.reply(429, {"error": "rate"})
+            return False
+        if not hmac.compare_digest(self.headers.get("X-CloudGram-Key", "").encode(), KEY.encode()):
+            self.reply(403, {"error": "key"})
+            return False
+        return True
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path != "/v1/profiles":
+            return self.reply(404, {"error": "path"})
+        if not self.allowed():
+            return
+        try:
+            since = max(0, int(parse_qs(url.query).get("since", ["0"])[0]))
+        except ValueError:
+            return self.reply(400, {"error": "since"})
+        with slots:
+            items, size, revision, more = [], 0, since, False
+            with lock:
+                latest = db.execute("SELECT COALESCE(MAX(rev), 0) FROM profiles").fetchone()[0]
+                if since > latest:
+                    # The database was recreated: start over.
+                    revision = since = 0
+                for user_id, profile, rev in db.execute("SELECT id, profile, rev FROM profiles WHERE rev > ? ORDER BY rev", (since,)):
+                    if items and size + len(profile or "") > PAGE_BYTES:
+                        more = True
+                        break
+                    items.append({"id": user_id, "profile": json.loads(profile) if profile else None})
+                    size += len(profile or "")
+                    revision = rev
+            self.reply(200, {"rev": revision, "items": items, "more": more})
+
+    def do_PUT(self):
+        if self.path != "/v1/profile":
+            return self.reply(404, {"error": "path"})
+        if not self.allowed():
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            return self.reply(413, {"error": "size"})
+        # Read before taking a slot, so that a slow sender can't hold one.
+        body = self.rfile.read(length)
+        with slots:
+            try:
+                data = json.loads(body)
+                user_id, token, profile = data["id"], data["token"], data["profile"]
+                assert type(user_id) is int and 0 < user_id < 2 ** 63
+                assert isinstance(token, str) and 16 <= len(token) <= 200
+                assert profile is None or isinstance(profile, dict)
+            except Exception:
+                return self.reply(400, {"error": "body"})
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            encoded = None if profile is None else json.dumps(profile, separators=(",", ":"))
+            with lock:
+                row = db.execute("SELECT token FROM profiles WHERE id = ?", (user_id,)).fetchone()
+                if row and not hmac.compare_digest(row[0], digest):
+                    return self.reply(409, {"error": "owner"})
+                if not row and db.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= MAX_PROFILES:
+                    return self.reply(507, {"error": "full"})
+                revision = db.execute("SELECT COALESCE(MAX(rev), 0) FROM profiles").fetchone()[0] + 1
+                db.execute("INSERT OR REPLACE INTO profiles (id, token, profile, rev) VALUES (?, ?, ?, ?)", (user_id, digest, encoded, revision))
+                db.commit()
+            self.reply(200, {"ok": True})
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

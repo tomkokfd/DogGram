@@ -1,4 +1,4 @@
-name: Dog Gram IPA
+name: CloudGram IPA
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
-      - name: Check out Dog Gram and all source submodules
+      - name: Check out CloudGram and all source submodules
         uses: actions/checkout@v7
         with:
           submodules: recursive
@@ -125,7 +125,7 @@ jobs:
           rm -f profile.plist profile-cert.der
           echo "All profiles have a matching signing identity"
 
-      - name: Build Dog Gram IPA
+      - name: Build CloudGram IPA
         id: build
         shell: bash
         env:
@@ -157,7 +157,7 @@ jobs:
           rm -rf "$STAGE"/Payload/*.app/PlugIns "$STAGE"/Payload/*.app/Watch "$STAGE"/Payload/*.app/Extensions
           find "$STAGE" -name '.DS_Store' -delete
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          OUTPUT_IPA="$GITHUB_WORKSPACE/artifacts/DogGram-${BUILD_CONFIGURATION}-${BUILD_NUMBER}.ipa"
+          OUTPUT_IPA="$GITHUB_WORKSPACE/artifacts/CloudGram-${BUILD_CONFIGURATION}-${BUILD_NUMBER}.ipa"
           (cd "$STAGE" && zip -qry "$OUTPUT_IPA" Payload)
           ls -la "$OUTPUT_IPA"
 
@@ -173,7 +173,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v6
         with:
-          name: DogGram-${{ inputs.configuration }}-${{ github.run_number }}
+          name: CloudGram-${{ inputs.configuration }}-${{ github.run_number }}
           path: artifacts/*.ipa
           if-no-files-found: error
           retention-days: 14

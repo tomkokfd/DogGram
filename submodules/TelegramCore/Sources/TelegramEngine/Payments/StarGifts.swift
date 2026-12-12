@@ -1396,6 +1396,9 @@ func managedStarGiftsUpdates(postbox: Postbox, network: Network, accountPeerId: 
 }
 
 func _internal_convertStarGift(account: Account, reference: StarGiftReference) -> Signal<Never, NoError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramRemoveGift(account: account, reference: reference, convert: true)
+    }
     return account.postbox.transaction { transaction in
         return reference.apiStarGiftReference(transaction: transaction)
     }
@@ -1429,6 +1432,9 @@ func _internal_convertStarGift(account: Account, reference: StarGiftReference) -
 }
 
 func _internal_deleteStarGift(account: Account, reference: StarGiftReference) -> Signal<Never, NoError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramRemoveGift(account: account, reference: reference, convert: false)
+    }
     return account.postbox.transaction { transaction in
         return reference.apiStarGiftReference(transaction: transaction)
     }
@@ -1468,6 +1474,10 @@ func _internal_deleteStarGift(account: Account, reference: StarGiftReference) ->
 }
 
 func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGiftReference, added: Bool) -> Signal<Never, NoError> {
+    if let giftId = cloudGramGiftId(reference) {
+        cloudGramSetGiftSaved(account: account, giftId: giftId, saved: added)
+        return .complete()
+    }
     var flags: Int32 = 0
     if !added {
         flags |= (1 << 0)
@@ -1489,6 +1499,10 @@ func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGif
 }
 
 func _internal_updateStarGiftsPinnedToTop(account: Account, peerId: EnginePeer.Id, references: [StarGiftReference]) -> Signal<Never, NoError> {
+    if peerId == account.peerId && CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        cloudGramSetPinnedGifts(account: account, references: references)
+    }
+    let references = references.filter { cloudGramGiftId($0) == nil }
     return account.postbox.transaction { transaction in
         let peer = transaction.getPeer(peerId)
         let starGifts = references.compactMap { $0.apiStarGiftReference(transaction: transaction) }
@@ -1530,6 +1544,9 @@ public enum UpgradeStarGiftError {
 }
 
 func _internal_buyStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramBuyGift(account: account, slug: slug, peerId: peerId, text: text, entities: entities, hideName: hideName)
+    }
     let source: BotPaymentInvoiceSource = .starGiftResale(slug: slug, toPeerId: peerId, ton: price?.currency == .ton, hideName: hideName, text: text, entities: entities)
     return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: nil)
     |> map(Optional.init)
@@ -1632,6 +1649,9 @@ func _internal_dropStarGiftOriginalDetails(account: Account, reference: StarGift
 }
 
 func _internal_transferStarGift(account: Account, prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramTransferGift(account: account, reference: reference, peerId: peerId)
+    }
     return account.postbox.transaction { transaction -> (Api.InputPeer, Api.InputSavedStarGift)? in
         guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer), let starGift = reference.apiStarGiftReference(transaction: transaction) else {
             return nil
@@ -1684,6 +1704,9 @@ func _internal_transferStarGift(account: Account, prepaid: Bool, reference: Star
 }
 
 func _internal_upgradeStarGift(account: Account, formId: Int64?, reference: StarGiftReference, keepOriginalInfo: Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramUpgradeGift(account: account, reference: reference)
+    }
     let signal: Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>
     if let formId {
         let source: BotPaymentInvoiceSource = .starGiftUpgrade(keepOriginalInfo: keepOriginalInfo, reference: reference)
@@ -1982,6 +2005,10 @@ private final class ProfileGiftsContextImpl {
     
     private var notificationsEnabled: Bool?
     
+    private var cloudGramGifts: [ProfileGiftsContext.State.StarGift] = []
+    private let cloudGramDisposable = MetaDisposable()
+    private var cloudGramObserver: NSObjectProtocol?
+    
     var _state: ProfileGiftsContext.State?
     private let stateValue = Promise<ProfileGiftsContext.State>()
     var state: Signal<ProfileGiftsContext.State, NoError> {
@@ -2006,9 +2033,77 @@ private final class ProfileGiftsContextImpl {
         self.limit = limit
         
         self.loadMore()
+        
+        if collectionId == nil {
+            self.cloudGramObserver = NotificationCenter.default.addObserver(forName: cloudGramProfilesDidChangeNotification, object: nil, queue: nil) { [weak self] notification in
+                guard let ids = notification.userInfo?["peerIds"] as? [Int64], ids.contains(peerId.toInt64()) else {
+                    return
+                }
+                queue.async {
+                    self?.reloadCloudGramGifts()
+                }
+            }
+            self.reloadCloudGramGifts()
+        }
+    }
+    
+    private func reloadCloudGramGifts() {
+        self.cloudGramDisposable.set((cloudGramStateGifts(account: self.account, peerId: self.peerId)
+        |> deliverOn(self.queue)).startStrict(next: { [weak self] gifts in
+            guard let self, self.cloudGramGifts != gifts else {
+                return
+            }
+            self.cloudGramGifts = gifts
+            self.pushState()
+        }))
+    }
+    
+    private func cloudGramMatches(_ gift: ProfileGiftsContext.State.StarGift) -> Bool {
+        if self.filter.contains(.peerColor) {
+            if case let .unique(uniqueGift) = gift.gift {
+                return uniqueGift.peerColor != nil
+            }
+            return false
+        }
+        if !self.filter.contains(gift.savedToProfile ? .displayed : .hidden) {
+            return false
+        }
+        switch gift.gift {
+        case .unique:
+            return self.filter.contains(.unique)
+        case let .generic(generic):
+            if generic.availability == nil {
+                return self.filter.contains(.unlimited)
+            }
+            return self.filter.contains(generic.upgradeStars != nil ? .limitedUpgradable : .limitedNonUpgradable)
+        }
+    }
+    
+    private func cloudGramMerged(_ gifts: [ProfileGiftsContext.State.StarGift], with added: [ProfileGiftsContext.State.StarGift]) -> [ProfileGiftsContext.State.StarGift] {
+        let accountId = self.account.peerId.toInt64()
+        let hidden = self.peerId == self.account.peerId ? CloudGramStore.shared.localState(accountId: accountId).hiddenReferences : []
+        let real = gifts.filter { gift in
+            guard let reference = gift.reference else {
+                return true
+            }
+            return cloudGramGiftId(reference) == nil && !hidden.contains(reference)
+        }
+        if added.isEmpty {
+            return real
+        }
+        let pinned = added.filter { $0.pinnedToTop } + real.filter { $0.pinnedToTop }
+        var rest = added.filter { !$0.pinnedToTop } + real.filter { !$0.pinnedToTop }
+        if case .date = self.sorting {
+            rest.sort { $0.date > $1.date }
+        }
+        return pinned + rest
     }
     
     deinit {
+        if let observer = self.cloudGramObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.cloudGramDisposable.dispose()
         self.disposable.dispose()
         self.cacheDisposable.dispose()
         self.actionDisposable.dispose()
@@ -2419,12 +2514,6 @@ private final class ProfileGiftsContextImpl {
         self.filteredGifts.removeAll(where: { $0.reference == reference })
         self.pushState()
         
-        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
-            // DogGram sandbox: the gift has already left the local collection above, so the transfer is
-            // visually complete. No real transfer and no real Stars are spent.
-            return .complete()
-        }
-        
         return _internal_transferStarGift(account: self.account, prepaid: prepaid, reference: reference, peerId: peerId)
     }
     
@@ -2471,50 +2560,6 @@ private final class ProfileGiftsContextImpl {
             }
         }
                 
-        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
-            let timestamp = Int32(Date().timeIntervalSince1970)
-            // Looking the gift up by slug is a plain read, so it works without paying for it.
-            return _internal_getUniqueStarGift(account: self.account, slug: slug)
-            |> map { gift -> StarGift.UniqueGift? in
-                return gift
-            }
-            |> `catch` { _ -> Signal<StarGift.UniqueGift?, NoError> in
-                return .single(nil)
-            }
-            |> castError(BuyStarGiftError.self)
-            |> mapToSignal { [weak self] uniqueGift -> Signal<Never, BuyStarGiftError> in
-                guard let self, let uniqueGift else {
-                    return .complete()
-                }
-                self.insertStarGifts(gifts: [ProfileGiftsContext.State.StarGift(
-                    gift: .unique(uniqueGift),
-                    reference: .slug(slug: slug),
-                    fromPeer: nil,
-                    date: timestamp,
-                    text: text,
-                    entities: entities,
-                    nameHidden: hideName,
-                    savedToProfile: true,
-                    pinnedToTop: false,
-                    convertStars: nil,
-                    canUpgrade: false,
-                    canExportDate: nil,
-                    upgradeStars: nil,
-                    transferStars: nil,
-                    canTransferDate: nil,
-                    canResaleDate: nil,
-                    collectionIds: nil,
-                    prepaidUpgradeHash: nil,
-                    upgradeSeparate: false,
-                    dropOriginalDetailsStars: nil,
-                    number: nil,
-                    isRefunded: false,
-                    canCraftAt: nil
-                )])
-                return .complete()
-            }
-        }
-        
         return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price ?? listingPrice, hideName: hideName, text: text, entities: entities)
         |> afterCompleted { [weak self] in
             guard let self else {
@@ -2812,14 +2857,29 @@ private final class ProfileGiftsContextImpl {
     private func pushState() {
         let useMainData = (self.filter == .All && self.sorting == .date) || self.filteredCount == nil
         
-        let effectiveGifts = useMainData ? self.gifts : self.filteredGifts
-        let effectiveCount = useMainData ? self.count : self.filteredCount
+        let realGifts = useMainData ? self.gifts : self.filteredGifts
+        let realCount = useMainData ? self.count : self.filteredCount
         let effectiveDataState = useMainData ? self.dataState : self.filteredDataState
+        
+        var allGifts = self.gifts
+        var effectiveGifts = realGifts
+        var effectiveCount = realCount
+        if self.collectionId == nil {
+            allGifts = self.cloudGramMerged(self.gifts, with: self.cloudGramGifts)
+            let matching = useMainData ? self.cloudGramGifts : self.cloudGramGifts.filter { self.cloudGramMatches($0) }
+            effectiveGifts = self.cloudGramMerged(realGifts, with: matching)
+            let difference = Int32(effectiveGifts.count - realGifts.count)
+            if let realCount {
+                effectiveCount = max(0, realCount + difference)
+            } else if difference > 0 {
+                effectiveCount = difference
+            }
+        }
         
         let state = ProfileGiftsContext.State(
             filter: self.filter,
             sorting: self.sorting,
-            gifts: self.gifts,
+            gifts: allGifts,
             filteredGifts: effectiveGifts,
             count: effectiveCount,
             dataState: effectiveDataState,
@@ -3818,6 +3878,14 @@ func _internal_cachedUniqueStarGift(account: Account, slug: String) -> Signal<St
 }
 
 func _internal_getUniqueStarGift(account: Account, slug: String) -> Signal<StarGift.UniqueGift, GetUniqueStarGiftError> {
+    // Collectibles upgraded inside CloudGram exist only there.
+    if slug.hasPrefix("CloudGram") {
+        for item in CloudGramStore.shared.gifts(peerId: account.peerId.toInt64()) {
+            if case let .unique(uniqueGift) = item.gift, uniqueGift.slug == slug {
+                return .single(uniqueGift)
+            }
+        }
+    }
     return account.network.request(Api.functions.payments.getUniqueStarGift(slug: slug))
     |> mapError { error -> GetUniqueStarGiftError in
         if error.errorDescription == "STARGIFT_ALREADY_BURNED" {
@@ -4256,6 +4324,10 @@ func _internal_toggleStarGiftsNotifications(account: Account, peerId: EnginePeer
 }
 
 func _internal_updateStarGiftResalePrice(account: Account, reference: StarGiftReference, price: CurrencyAmount?) -> Signal<Never, UpdateStarGiftPriceError> {
+    // A sandbox never lists anything on the real market.
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return .complete()
+    }
     return account.postbox.transaction { transaction in
         return reference.apiStarGiftReference(transaction: transaction)
     }
@@ -4530,21 +4602,6 @@ private final class ResaleGiftsContextImpl {
             return false
         }), case let .unique(uniqueGift) = gift {
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
-        }
-        
-        if DogGramSandbox.load(accountId: self.account.peerId.toInt64()) != nil {
-            // DogGram sandbox: the resale market sends for free. The gift is already in this context's
-            // own list, so nothing has to be fetched and nothing is charged.
-            guard let localGift = self.gifts.first(where: { gift in
-                if case let .unique(uniqueGift) = gift, uniqueGift.slug == slug {
-                    return true
-                }
-                return false
-            }) else {
-                return .complete()
-            }
-            return dogGramDeliverOrQueueGift(account: self.account, peerId: peerId, gift: localGift, text: text ?? "", entities: entities ?? [], hideName: hideName)
-            |> castError(BuyStarGiftError.self)
         }
         
         return _internal_buyStarGift(account: self.account, slug: slug, peerId: peerId, price: price ?? listingPrice, hideName: hideName, text: text, entities: entities)

@@ -45,47 +45,6 @@ import BundleIconComponent
 import MarqueeComponent
 import EdgeEffect
 
-// DogGram-only local verification badges. These are a visual decoration drawn from an SF Symbol and are
-// NOT Telegram verification. "Major" is a gold crown (shown next to the name like in the reference), "Hold"
-// is a shield. To change the look, swap the symbol name or color here.
-nonisolated(unsafe) private var dogGramVerificationBadgeImageCache: [String: UIImage] = [:]
-private func dogGramVerificationBadgeImage(_ kind: String) -> UIImage? {
-    if let cached = dogGramVerificationBadgeImageCache[kind] {
-        return cached
-    }
-    let symbolName: String
-    let color: UIColor
-    switch kind {
-    case "Major":
-        // Major's own mark is a blue scalloped emblem, not a crown.
-        symbolName = "seal.fill"
-        color = UIColor(red: 0.21, green: 0.52, blue: 0.86, alpha: 1.0)
-    case "Hold":
-        // Hold's is a blue cog.
-        symbolName = "gearshape.fill"
-        color = UIColor(red: 0.21, green: 0.52, blue: 0.86, alpha: 1.0)
-    default:
-        return nil
-    }
-    let config = UIImage.SymbolConfiguration(pointSize: 18.0, weight: .semibold)
-    guard let symbol = UIImage(systemName: symbolName, withConfiguration: config) else {
-        return nil
-    }
-    let bounds = CGRect(origin: .zero, size: CGSize(width: 22.0, height: 22.0))
-    let renderer = UIGraphicsImageRenderer(size: bounds.size)
-    let image = renderer.image { _ in
-        let drawRect = CGRect(
-            x: (bounds.width - symbol.size.width) / 2.0,
-            y: (bounds.height - symbol.size.height) / 2.0,
-            width: symbol.size.width,
-            height: symbol.size.height
-        )
-        symbol.withTintColor(color, renderingMode: .alwaysOriginal).draw(in: drawRect)
-    }.withRenderingMode(.alwaysOriginal)
-    dogGramVerificationBadgeImageCache[kind] = image
-    return image
-}
-
 final class PeerInfoHeaderRegularContentNode: SparseNode {
     /// VoiceOver: the action buttons' container spans the header from its top, so the frame sort would read the buttons
     /// before the avatar and the name. They are read where they are drawn: after the name, status and balance, before the
@@ -139,7 +98,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private var threadData: MessageHistoryThreadData?
     private var isSearching: Bool = false
     private var avatarSize: CGFloat?
-    private var dogGramSettingsObserver: NSObjectProtocol?
     
     private let isOpenedFromChat: Bool
     private let isSettings: Bool
@@ -425,13 +383,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         super.init()
 
-        self.dogGramSettingsObserver = NotificationCenter.default.addObserver(forName: Notification.Name("DogGramVisualSettingsDidChange"), object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.isMyProfile || self.isSettings else {
-                return
-            }
-            self.requestUpdateLayout?(true)
-        }
-                
         requestUpdateLayoutImpl = { [weak self] in
             self?.requestUpdateLayout?(false)
         }
@@ -509,9 +460,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     deinit {
         self.emojiStatusPackDisposable.dispose()
-        if let observer = self.dogGramSettingsObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
     }
     
     /// VoiceOver: the avatar, name and status (with the buttons, in `PeerInfoHeaderRegularContentNode`), then the gifts
@@ -631,8 +579,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         case fake
         case scam
         case emojiStatus(PeerEmojiStatus)
-        // DogGram-only local verification badge (Major crown / Hold), rendered with a local image.
-        case dogGramBadge(String)
     }
     
     private var currentCredibilityIcon: CredibilityIcon?
@@ -777,6 +723,10 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 credibilityIcon = .none
             }
             if peer.isVerified {
+                // The check doesn't replace the Premium star: the star keeps the status place before it.
+                if credibilityIcon == .premium {
+                    statusIcon = .premium
+                }
                 credibilityIcon = .verified
             }
             if let verificationIconFileId = peer.verificationIconFileId {
@@ -784,22 +734,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
 
-        // DogGram-only: "Major" and "Hold" are not Telegram verification tiers, so they are drawn as a
-        // local badge. Premium and the blue check come from the account's own flags, which the sandbox
-        // writes onto the stored user, so they need no override here.
-        var dogGramShowsVerifiedBadge = false
-        var dogGramHasRealVerificationIcon = false
-        if case .emojiStatus = verifiedIcon {
-            dogGramHasRealVerificationIcon = true
-        }
-        if !dogGramHasRealVerificationIcon,
-           (self.isMyProfile || self.isSettings),
-           let sandbox = DogGramSandbox.load(accountId: self.context.account.peerId.toInt64()),
-           sandbox.verification == "Major" || sandbox.verification == "Hold" {
-            verifiedIcon = .dogGramBadge(sandbox.verification)
-            dogGramShowsVerifiedBadge = true
-        }
-        
         var isForum = false
         if case let .channel(channel) = peer, channel.isForumOrMonoForum {
             isForum = true
@@ -1085,11 +1019,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             case .verified:
                 emojiRegularStatusContent = .verified(fillColor: presentationData.theme.list.itemCheckColors.fillColor, foregroundColor: presentationData.theme.list.itemCheckColors.foregroundColor, sizeType: .large)
                 emojiExpandedStatusContent = .verified(fillColor: navigationContentsAccentColor, foregroundColor: .clear, sizeType: .large)
-            case let .dogGramBadge(kind):
-                let badgeImage = dogGramVerificationBadgeImage(kind)
-                emojiRegularStatusContent = .image(image: badgeImage, tintColor: nil)
-                emojiExpandedStatusContent = .image(image: badgeImage, tintColor: nil)
-                emojiStatusSize = CGSize(width: 24.0, height: 24.0)
             case .fake:
                 emojiRegularStatusContent = .text(color: presentationData.theme.chat.message.incoming.scamColor, string: presentationData.strings.Message_FakeAccount.uppercased())
                 emojiExpandedStatusContent = emojiRegularStatusContent
@@ -1160,7 +1089,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             
             let emojiRegularStatusContent: EmojiStatusComponent.Content
             let emojiExpandedStatusContent: EmojiStatusComponent.Content
+            var statusIconContainerSize: CGSize?
             switch statusIcon {
+            case .premium:
+                emojiRegularStatusContent = .premium(color: navigationContentsAccentColor)
+                emojiExpandedStatusContent = .premium(color: navigationContentsAccentColor)
+                statusIconContainerSize = CGSize(width: 30.0, height: 30.0)
             case let .emojiStatus(emojiStatus):
                 currentEmojiStatus = emojiStatus
                 emojiRegularStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: presentationData.theme.list.mediaPlaceholderColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
@@ -1182,6 +1116,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     animationRenderer: self.animationRenderer,
                     content: emojiRegularStatusContent,
                     particleColor: particleColor,
+                    size: statusIconContainerSize,
                     isVisibleForAnimations: true,
                     useSharedAnimation: true,
                     action: { [weak self] in
@@ -1234,6 +1169,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     animationRenderer: self.animationRenderer,
                     content: emojiExpandedStatusContent,
                     particleColor: particleColor,
+                    size: statusIconContainerSize,
                     isVisibleForAnimations: true,
                     useSharedAnimation: true,
                     action: { [weak self] in
@@ -1267,10 +1203,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             case let .emojiStatus(emojiStatus):
                 emojiRegularStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: presentationData.theme.list.mediaPlaceholderColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
                 emojiExpandedStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 80.0, height: 80.0), placeholderColor: navigationContentsAccentColor, themeColor: navigationContentsAccentColor, loopMode: .forever)
-            case let .dogGramBadge(kind):
-                let badgeImage = dogGramVerificationBadgeImage(kind)
-                emojiRegularStatusContent = .image(image: badgeImage, tintColor: nil)
-                emojiExpandedStatusContent = .image(image: badgeImage, tintColor: nil)
             default:
                 emojiRegularStatusContent = .none
                 emojiExpandedStatusContent = .none
@@ -1349,9 +1281,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             isPremium = peer.isPremium
             isVerified = peer.isVerified
             isFake = peer.isFake || peer.isScam
-        }
-        if dogGramShowsVerifiedBadge {
-            isVerified = true
         }
         
         let titleShadowColor: UIColor? = nil
