@@ -93,7 +93,15 @@ func cloudGramGiftId(_ reference: StarGiftReference) -> Int64? {
     return nil
 }
 
+/// What one gift adds to the success of crafting, in permille: four gifts make it certain.
+let cloudGramCraftPermille: Int32 = 250
+
 private extension StarGift.UniqueGift {
+    /// The own gift as the crafting screen needs it: with a chance, and not held on the blockchain.
+    func cloudGramCraftable() -> StarGift.UniqueGift {
+        return StarGift.UniqueGift(id: self.id, giftId: self.giftId, title: self.title, number: self.number, slug: self.slug, owner: self.owner, attributes: self.attributes, availability: self.availability, giftAddress: nil, resellAmounts: self.resellAmounts, resellForTonOnly: self.resellForTonOnly, releasedBy: self.releasedBy, valueAmount: self.valueAmount, valueCurrency: self.valueCurrency, valueUsdAmount: self.valueUsdAmount, flags: self.flags, themePeerId: self.themePeerId, peerColor: self.peerColor, hostPeerId: nil, minOfferStars: self.minOfferStars, craftChancePermille: cloudGramCraftPermille)
+    }
+
     func cloudGramCopy(owner: StarGift.UniqueGift.Owner?) -> StarGift.UniqueGift {
         return StarGift.UniqueGift(id: self.id, giftId: self.giftId, title: self.title, number: self.number, slug: self.slug, owner: owner, attributes: self.attributes, availability: self.availability, giftAddress: self.giftAddress, resellAmounts: nil, resellForTonOnly: false, releasedBy: self.releasedBy, valueAmount: self.valueAmount, valueCurrency: self.valueCurrency, valueUsdAmount: self.valueUsdAmount, flags: self.flags, themePeerId: self.themePeerId, peerColor: self.peerColor, hostPeerId: self.hostPeerId, minOfferStars: nil, craftChancePermille: self.craftChancePermille)
     }
@@ -155,6 +163,90 @@ func cloudGramDeliverPremium(account: Account, peerId: EnginePeer.Id, months: In
         transaction.refreshDisplayOverlay(peerIds: Set([peerId, accountPeerId]))
     }
     |> ignoreValues
+}
+
+/// The own collectibles of one kind, for the crafting screen.
+func cloudGramCraftGifts(account: Account, giftId: Int64) -> Signal<[ProfileGiftsContext.State.StarGift], NoError> {
+    return cloudGramStateGifts(account: account, peerId: account.peerId)
+    |> map { gifts in
+        return gifts.filter { gift in
+            if case let .unique(uniqueGift) = gift.gift {
+                return uniqueGift.giftId == giftId
+            }
+            return false
+        }
+    }
+}
+
+/// Crafting as Telegram does it: the gifts are used up whatever happens, and with the chance they add up to
+/// a new one appears, with a crafted model and the backdrop and symbol of the used ones.
+func cloudGramCraftGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
+    let accountPeerId = account.peerId
+    let accountId = accountPeerId.toInt64()
+    let owned = CloudGramStore.shared.localState(accountId: accountId).gifts
+    var used: [StarGift.UniqueGift] = []
+    for reference in references {
+        guard let localId = cloudGramGiftId(reference), let item = owned.first(where: { $0.id == localId }), case let .unique(uniqueGift) = item.gift else {
+            return .fail(.generic)
+        }
+        used.append(uniqueGift)
+    }
+    guard let main = used.first else {
+        return .fail(.generic)
+    }
+
+    return _internal_getStarGiftUpgradeAttributes(account: account, giftId: main.giftId)
+    |> take(1)
+    |> castError(CraftStarGiftError.self)
+    |> mapToSignal { available -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+        let chance = min(1000, cloudGramCraftPermille * Int32(used.count))
+        let succeeded = Int32.random(in: 0 ..< 1000) < chance
+
+        let inputs = used.flatMap { $0.attributes }
+        let craftedModels = (available ?? []).filter { attribute in
+            if case let .model(_, _, _, crafted) = attribute {
+                return crafted
+            }
+            return false
+        }
+        var attributes: [StarGift.UniqueGift.Attribute] = []
+        if let model = craftedModels.randomElement() ?? inputs.filter({ $0.attributeType == .model }).randomElement() {
+            attributes.append(model)
+        }
+        if let pattern = inputs.filter({ $0.attributeType == .pattern }).randomElement() {
+            attributes.append(pattern)
+        }
+        if let backdrop = inputs.filter({ $0.attributeType == .backdrop }).randomElement() {
+            attributes.append(backdrop)
+        }
+
+        var created: CloudGramGift?
+        if succeeded {
+            let number = Int32.random(in: 1 ... 99999)
+            let gift = StarGift.UniqueGift(id: Int64.random(in: 1 ... Int64.max), giftId: main.giftId, title: main.title, number: number, slug: "CloudGram\(Int64.random(in: 100000000 ... 999999999))", owner: .peerId(accountPeerId), attributes: attributes, availability: StarGift.UniqueGift.Availability(issued: number, total: 100000), giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: main.releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
+            created = CloudGramGift(id: newGiftId(), gift: .unique(gift), date: Int32(Date().timeIntervalSince1970), fromPeerId: nil, text: nil, hideName: false, savedToProfile: true, pinned: false)
+        }
+        CloudGramStore.shared.updateLocalState(accountId: accountId) { state in
+            for reference in references {
+                cloudGramRemove(state: &state, reference: reference)
+            }
+            if let created {
+                state.gifts.append(created)
+            }
+        }
+
+        let refresh = account.postbox.transaction { transaction -> Void in
+            transaction.refreshDisplayOverlay(peerIds: Set([accountPeerId]))
+        }
+        |> castError(CraftStarGiftError.self)
+        return refresh
+        |> mapToSignal { _ -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> in
+            guard let created else {
+                return .fail(.craftFailed)
+            }
+            return .single(cloudGramStateGift(created, ownerPeerId: accountPeerId, isOwn: true, fromPeer: nil))
+        }
+    }
 }
 
 /// Sends every queued gift whose time has come. Safe to call repeatedly.
@@ -426,7 +518,13 @@ func cloudGramStateGift(_ item: CloudGramGift, ownerPeerId: EnginePeer.Id, isOwn
             transferStars = 0
         }
     }
-    return ProfileGiftsContext.State.StarGift(gift: item.gift, reference: .peer(peerId: ownerPeerId, id: item.id), fromPeer: fromPeer, date: item.date, text: item.text, entities: nil, nameHidden: item.hideName, savedToProfile: item.savedToProfile, pinnedToTop: item.pinned, convertStars: convertStars, canUpgrade: canUpgrade, canExportDate: nil, upgradeStars: nil, transferStars: transferStars, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
+    var gift = item.gift
+    var canCraftAt: Int32?
+    if isOwn, case let .unique(uniqueGift) = item.gift {
+        gift = .unique(uniqueGift.cloudGramCraftable())
+        canCraftAt = 0
+    }
+    return ProfileGiftsContext.State.StarGift(gift: gift, reference: .peer(peerId: ownerPeerId, id: item.id), fromPeer: fromPeer, date: item.date, text: item.text, entities: nil, nameHidden: item.hideName, savedToProfile: item.savedToProfile, pinnedToTop: item.pinned, convertStars: convertStars, canUpgrade: canUpgrade, canExportDate: nil, upgradeStars: nil, transferStars: transferStars, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: canCraftAt)
 }
 
 /// The CloudGram gifts of a profile as the profile's gift list shows them.

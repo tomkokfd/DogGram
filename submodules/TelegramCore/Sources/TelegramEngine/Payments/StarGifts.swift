@@ -3592,6 +3592,21 @@ private final class CraftGiftsContextImpl {
         self.dataState = .loading
         self.pushState()
 
+        // CloudGram crafts its own gifts; the server knows nothing about them.
+        if CloudGramStore.shared.isSandbox(accountId: accountPeerId.toInt64()) {
+            self.disposable.set((cloudGramCraftGifts(account: self.account, giftId: giftId)
+            |> deliverOn(self.queue)).start(next: { [weak self] gifts in
+                guard let self else {
+                    return
+                }
+                self.gifts = gifts
+                self.count = Int32(gifts.count)
+                self.dataState = .ready(canLoadMore: false, nextOffset: nil)
+                self.pushState()
+            }))
+            return
+        }
+
         let signal: Signal<([ProfileGiftsContext.State.StarGift], Int32, String?), NoError> = network.request(Api.functions.payments.getCraftStarGifts(giftId: giftId, offset: initialNextOffset ?? "", limit: limit))
         |> map(Optional.init)
         |> `catch` { _ -> Signal<Api.payments.SavedStarGifts?, NoError> in
@@ -3734,6 +3749,9 @@ public enum CraftStarGiftError {
 }
 
 func _internal_craftStarGift(account: Account, references: [StarGiftReference]) -> Signal<ProfileGiftsContext.State.StarGift, CraftStarGiftError> {
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return cloudGramCraftGift(account: account, references: references)
+    }
     return account.postbox.transaction { transaction -> [Api.InputSavedStarGift] in
         return references.compactMap { $0.apiStarGiftReference(transaction: transaction) }
     }

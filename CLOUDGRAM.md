@@ -31,6 +31,8 @@ see the real Telegram profile.
 
 - The panel's «Карточка GRAM» is Telegram's card editor (hold a gift, drop it on the card, turn and resize it); the layout is saved locally and shown to other CloudGram users.
 
+- Crafting uses Telegram's own screen on CloudGram collectibles of one kind: each gift adds 25 %, the used gifts are gone either way, success gives a crafted model.
+
 ## Code
 
 - `submodules/TelegramCore/Sources/CloudGram/` — models, store, gift operations and profile sync.
