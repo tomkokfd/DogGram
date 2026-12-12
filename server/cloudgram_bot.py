@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The CloudGram bot: trial codes, payments (Stars, CryptoBot, xRocket), the IPA and the admin panel."""
+"""The CloudGram bot: trial codes, payments (Stars, CryptoBot, xRocket, ENOT), the IPA and the admin panel."""
 import html
 import json
 import os
@@ -9,22 +9,30 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 import cloudgram_db
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
-CRYPTOPAY_TOKEN = os.environ.get("CRYPTOPAY_TOKEN", "")
-XROCKET_KEY = os.environ.get("XROCKET_KEY", "")
-XROCKET_URL = os.environ.get("XROCKET_URL", "https://pay.xrocket.tg").rstrip("/")
+XROCKET_URL = os.environ.get("XROCKET_URL", "https://pay.api.xrocket.exchange").rstrip("/")
+ENOT_URL = os.environ.get("ENOT_URL", "https://api.enot.io").rstrip("/")
 DB_PATH = os.environ.get("CLOUDGRAM_DB", "cloudgram.db")
 ADMIN = int(os.environ.get("CLOUDGRAM_ADMIN", "5533679637"))
 SUPPORT = os.environ.get("CLOUDGRAM_SUPPORT", "keepsere")
 BANNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.jpg")
 
 PLANS = {"month": (30, "30 дней"), "forever": (cloudgram_db.FOREVER_DAYS, "Навсегда")}
-DEFAULT_PRICES = {"month": ("250", "4"), "forever": ("650", "10")}
+DEFAULT_PRICES = {"month": ("250", "4", "350"), "forever": ("650", "10", "900")}
+# Payment keys, entered in the admin panel: (environment variable as a fallback, what the admin is asked for).
+KEYS = {
+    "xrocket_key": ("XROCKET_KEY", "API-ключ xRocket Pay (xRocket → xRocket Pay → приложение)"),
+    "enot_shop": ("ENOT_SHOP_ID", "shop_id кассы ENOT (кабинет ENOT → Кассы → Интеграция)"),
+    "enot_secret": ("ENOT_SECRET", "секретный ключ кассы ENOT"),
+    "cryptopay_token": ("CRYPTOPAY_TOKEN", "токен Crypto Pay из @CryptoBot"),
+}
+PROVIDERS = {"cryptobot": ("cryptopay_token",), "xrocket": ("xrocket_key",), "enot": ("enot_shop", "enot_secret")}
 KINDS = {"trial": "Пробная неделя", "month": "30 дней", "forever": "Навсегда"}
 
 # Premium emoji of the t.me/addemoji/tgiosicons pack, with what is shown without them.
@@ -178,8 +186,28 @@ def show(chat_id, screen, message=None):
 # MARK: Screens
 
 def price(plan):
-    stars, usd = DEFAULT_PRICES[plan]
+    stars, usd, _ = DEFAULT_PRICES[plan]
     return (int(cloudgram_db.setting(db(), f"price_{plan}_stars", stars)), cloudgram_db.setting(db(), f"price_{plan}_usd", usd))
+
+
+def rubles(plan):
+    return cloudgram_db.setting(db(), f"price_{plan}_rub", DEFAULT_PRICES[plan][2])
+
+
+def secret(name):
+    return cloudgram_db.setting(db(), name) or os.environ.get(KEYS[name][0], "")
+
+
+def enabled(provider):
+    return provider in PROVIDERS and all(secret(name) for name in PROVIDERS[provider])
+
+
+def money(provider, plan):
+    """(amount, how it is shown)."""
+    if provider == "enot":
+        return rubles(plan), f"{rubles(plan)} ₽"
+    usd = price(plan)[1]
+    return usd, f"{usd}$"
 
 
 def date(timestamp):
@@ -235,8 +263,8 @@ def buy():
     forever_stars, forever_usd = price("forever")
     caption = (
         f"{e('diamond')} <b>Доступ к CloudGram</b>\n\n"
-        f"<blockquote>{e('bolt')} <b>30 дней</b> — {month_stars} {e('star')} или {month_usd}$\n"
-        f"{e('crown')} <b>Навсегда</b> — {forever_stars} {e('star')} или {forever_usd}$</blockquote>\n\n"
+        f"<blockquote>{e('bolt')} <b>30 дней</b> — {month_stars} {e('star')}, {month_usd}$ или {rubles('month')} ₽\n"
+        f"{e('crown')} <b>Навсегда</b> — {forever_stars} {e('star')}, {forever_usd}$ или {rubles('forever')} ₽</blockquote>\n\n"
         "После оплаты бот сразу пришлёт код активации."
     )
     rows = [
@@ -251,9 +279,11 @@ def methods(plan):
     stars, usd = price(plan)
     caption = f"{e('money')} <b>{PLANS[plan][1]}</b>\n\nВыберите способ оплаты:"
     rows = [[button(f"Звёздами Telegram · {stars}", "star", data=f"pay:stars:{plan}", style="primary")]]
-    if CRYPTOPAY_TOKEN:
+    if enabled("enot"):
+        rows.append([button(f"Карта · СБП · крипта · {rubles(plan)} ₽", "diamond", data=f"pay:enot:{plan}", style="success")])
+    if enabled("cryptobot"):
         rows.append([button(f"CryptoBot · {usd}$", "money", data=f"pay:cryptobot:{plan}")])
-    if XROCKET_KEY:
+    if enabled("xrocket"):
         rows.append([button(f"xRocket · {usd} USDT", "plane", data=f"pay:xrocket:{plan}")])
     rows.append([button("Назад", "back", data="buy")])
     return caption, rows
@@ -338,6 +368,7 @@ def admin_home():
     )
     rows = [
         [button("Выдать код", "gift", data="adm:give", style="success"), button("Отозвать код", "trash", data="adm:revoke", style="danger")],
+        [button("Оплата", "diamond", data="adm:pay", style="primary")],
         [button("Цены", "money", data="adm:prices"), button("Канал", "megaphone", data="adm:channel")],
         [button("Рассылка", "send", data="adm:broadcast"), button("Блокировки", "lock", data="adm:bans", style="danger")],
         [button("Обновить", "refresh", data="admin")],
@@ -386,7 +417,70 @@ def find_user(text):
     return None
 
 
+def payments_screen(note=""):
+    def state(provider):
+        if enabled(provider):
+            return f"{e('check')} подключено"
+        missing = [name for name in PROVIDERS[provider] if not secret(name)]
+        if len(missing) < len(PROVIDERS[provider]):
+            return f"{e('cross')} не хватает: {', '.join(missing)}"
+        return f"{e('cross')} выключено"
+
+    caption = (
+        f"{e('diamond')} <b>Оплата</b>\n\n"
+        f"<blockquote>Звёзды Telegram: {e('check')} всегда включены\n"
+        f"ENOT (карта, СБП, крипта): {state('enot')}\n"
+        f"xRocket: {state('xrocket')}\n"
+        f"CryptoBot: {state('cryptobot')}</blockquote>\n\n"
+        "Нажмите на ключ и пришлите его сообщением. Бот сохранит ключ и удалит сообщение."
+    )
+    if note:
+        caption += f"\n\n{note}"
+    rows = [
+        [button("ENOT: shop_id", "edit", data="adm:key:enot_shop"), button("ENOT: ключ", "lock", data="adm:key:enot_secret")],
+        [button("xRocket: ключ", "lock", data="adm:key:xrocket_key"), button("CryptoBot: токен", "lock", data="adm:key:cryptopay_token")],
+        [button("Проверить ключи", "refresh", data="adm:paytest", style="success")],
+        ADMIN_BACK,
+    ]
+    return caption, rows
+
+
+def test_provider(provider):
+    """Asks the payment system something harmless to see whether it accepts the keys."""
+    try:
+        if provider == "cryptobot":
+            http_json("https://pay.crypt.bot/api/getMe", {"Crypto-Pay-API-Token": secret("cryptopay_token")})
+        elif provider == "xrocket":
+            http_json(XROCKET_URL + "/api/v1/app-info", {"Authorization": "Bearer " + secret("xrocket_key")})
+        else:
+            query = urllib.parse.urlencode({"shop_id": secret("enot_shop"), "invoice_id": str(uuid.uuid4())})
+            try:
+                http_json(f"{ENOT_URL}/invoice/info?{query}", {"x-api-key": secret("enot_secret")})
+            except urllib.error.HTTPError as error:
+                # "No such invoice" means the shop and the key were accepted.
+                if error.code != 404:
+                    raise
+    except urllib.error.HTTPError as error:
+        return f"{e('cross')} ошибка {error.code}, проверьте ключи"
+    except (OSError, ValueError):
+        return f"{e('cross')} не отвечает"
+    return f"{e('check')} ключи приняты"
+
+
+def test_payments():
+    titles = {"enot": "ENOT", "xrocket": "xRocket", "cryptobot": "CryptoBot"}
+    lines = [f"{titles[name]}: {test_provider(name)}" for name in titles if enabled(name)]
+    return "\n".join(lines) or "Проверять нечего: ключи ещё не заданы."
+
+
 def admin_action(action, argument):
+    if action == "pay":
+        return payments_screen()
+    if action == "paytest":
+        return payments_screen(test_payments())
+    if action == "key" and argument in KEYS:
+        pending[ADMIN] = (action, argument)
+        return f"{e('lock')} Пришлите {KEYS[argument][1]}.\nЧтобы убрать, пришлите <code>off</code>.", [[button("Назад", "back", data="adm:pay")]]
     if action == "bans":
         return bans_screen()
     if action == "ban" and argument and argument.isdigit():
@@ -405,11 +499,12 @@ def admin_action(action, argument):
     if action == "prices":
         month_stars, month_usd = price("month")
         forever_stars, forever_usd = price("forever")
-        caption = f"{e('money')} <b>Цены</b>\n\n30 дней: {month_stars} {e('star')} / {month_usd}$\nНавсегда: {forever_stars} {e('star')} / {forever_usd}$"
+        caption = (f"{e('money')} <b>Цены</b>\n\n30 дней: {month_stars} {e('star')} / {month_usd}$ / {rubles('month')} ₽\n"
+                   f"Навсегда: {forever_stars} {e('star')} / {forever_usd}$ / {rubles('forever')} ₽")
         return caption, [[button("30 дней", "edit", data="adm:price:month"), button("Навсегда", "edit", data="adm:price:forever")], ADMIN_BACK]
     pending[ADMIN] = (action, argument)
     prompts = {
-        "price": f"{e('edit')} Пришлите новые цены: звёзды и доллары через пробел, например <code>250 4</code>.",
+        "price": f"{e('edit')} Пришлите новые цены: звёзды, доллары и рубли через пробел, например <code>250 4 350</code>.",
         "channel": f"{e('megaphone')} Пришлите @юзернейм канала или <code>off</code>. Бот должен быть администратором канала.",
         "broadcast": f"{e('send')} Пришлите сообщение, которое получат все пользователи.",
         "revoke": f"{e('trash')} Пришлите код, который нужно отозвать.",
@@ -437,17 +532,33 @@ def broadcast(message_id):
 def admin_input(message):
     action, argument = pending.pop(ADMIN)
     text = message.get("text", "").strip()
+    if action == "key":
+        # The key shouldn't stay in the chat.
+        quietly("deleteMessage", chat_id=ADMIN, message_id=message["message_id"])
+        if text.lower() == "off":
+            cloudgram_db.set_setting(db(), argument, "")
+            note = "Ключ убран."
+        elif re.fullmatch(r"[A-Za-z0-9_.:-]{8,600}", text):
+            cloudgram_db.set_setting(db(), argument, text)
+            provider = next(name for name, needed in PROVIDERS.items() if argument in needed)
+            note = f"Сохранено. {test_provider(provider) if enabled(provider) else 'Теперь задайте остальные ключи.'}"
+        else:
+            note = "Это не похоже на ключ, ничего не сохранил."
+        show(ADMIN, payments_screen(note))
+        return
     if action == "broadcast":
         threading.Thread(target=broadcast, args=(message["message_id"],), daemon=True).start()
         answer = "Рассылка пошла."
     elif action == "price":
-        match = re.fullmatch(r"(\d{1,6})\s+(\d{1,5}(?:[.,]\d{1,2})?)", text)
+        match = re.fullmatch(r"(\d{1,6})\s+(\d{1,5}(?:[.,]\d{1,2})?)(?:\s+(\d{1,7}))?", text)
         if match and int(match[1]) > 0:
             cloudgram_db.set_setting(db(), f"price_{argument}_stars", match[1])
             cloudgram_db.set_setting(db(), f"price_{argument}_usd", match[2].replace(",", "."))
+            if match[3]:
+                cloudgram_db.set_setting(db(), f"price_{argument}_rub", match[3])
             answer = "Цены обновлены."
         else:
-            answer = "Не понял. Пример: 250 4"
+            answer = "Не понял. Пример: 250 4 350"
     elif action == "channel":
         if text.lower() == "off":
             cloudgram_db.set_setting(db(), "channel", "")
@@ -570,25 +681,39 @@ def http_json(url, headers, body=None):
 
 def create_invoice(provider, user_id, plan):
     """Returns (external id, payment link)."""
-    usd = price(plan)[1]
+    amount = money(provider, plan)[0]
     description = f"CloudGram: {PLANS[plan][1]}"
+    order = f"{user_id}-{plan}-{uuid.uuid4().hex[:12]}"
     if provider == "cryptobot":
-        result = http_json("https://pay.crypt.bot/api/createInvoice", {"Crypto-Pay-API-Token": CRYPTOPAY_TOKEN},
-                           {"currency_type": "fiat", "fiat": "USD", "amount": usd, "description": description,
+        result = http_json("https://pay.crypt.bot/api/createInvoice", {"Crypto-Pay-API-Token": secret("cryptopay_token")},
+                           {"currency_type": "fiat", "fiat": "USD", "amount": amount, "description": description,
                             "payload": f"{user_id}:{plan}", "expires_in": 3600})["result"]
         return str(result["invoice_id"]), result["bot_invoice_url"]
-    result = http_json(XROCKET_URL + "/tg-invoices", {"Rocket-Pay-Key": XROCKET_KEY},
-                       {"numPayments": 1, "currency": "USDT", "amount": float(usd), "description": description,
-                        "payload": f"{user_id}:{plan}", "expiredIn": 3600})["data"]
-    return str(result["id"]), result["link"]
+    if provider == "xrocket":
+        result = http_json(XROCKET_URL + "/api/v1/invoices", {"Authorization": "Bearer " + secret("xrocket_key")},
+                           {"priceCurrency": "USDT", "priceAmount": str(amount), "numPayments": 1, "description": description,
+                            "clientInvoiceId": order, "expiresIn": 3600 * 1000})
+        return str(result["id"]), result["links"]["telegramBotLink"]
+    body = {"amount": float(amount), "order_id": order, "currency": "RUB", "shop_id": secret("enot_shop"),
+            "expire": 60, "comment": description}
+    bot_name = cloudgram_db.setting(db(), "bot_username")
+    if bot_name:
+        body["success_url"] = f"https://t.me/{bot_name}"
+    result = http_json(ENOT_URL + "/invoice/create", {"x-api-key": secret("enot_secret")}, body)["data"]
+    return str(result["id"]), result["url"]
 
 
 def is_paid(provider, external):
     if provider == "cryptobot":
-        result = http_json(f"https://pay.crypt.bot/api/getInvoices?invoice_ids={external}", {"Crypto-Pay-API-Token": CRYPTOPAY_TOKEN})["result"]
+        result = http_json(f"https://pay.crypt.bot/api/getInvoices?invoice_ids={external}", {"Crypto-Pay-API-Token": secret("cryptopay_token")})["result"]
         return any(str(item["invoice_id"]) == external and item["status"] == "paid" for item in result["items"])
-    result = http_json(f"{XROCKET_URL}/tg-invoices/{external}", {"Rocket-Pay-Key": XROCKET_KEY})["data"]
-    return result["status"] == "paid"
+    if provider == "xrocket":
+        query = urllib.parse.urlencode({"invoiceId": external})
+        result = http_json(f"{XROCKET_URL}/api/v1/invoice?{query}", {"Authorization": "Bearer " + secret("xrocket_key")})
+        return result["status"] == "paid"
+    query = urllib.parse.urlencode({"shop_id": secret("enot_shop"), "invoice_id": external})
+    result = http_json(f"{ENOT_URL}/invoice/info?{query}", {"x-api-key": secret("enot_secret")})["data"]
+    return result["invoice_id"] == external and result["status"] == "success"
 
 
 def check_invoice(invoice_id):
@@ -603,7 +728,7 @@ def check_invoice(invoice_id):
     if not is_paid(provider, external):
         return False
     if database.execute("UPDATE invoices SET status = 'paid' WHERE id = ? AND status != 'paid'", (invoice_id,)).rowcount:
-        fulfil(user_id, plan, f"{provider}:{external}", f"{amount}$ через {provider}")
+        fulfil(user_id, plan, f"{provider}:{external}", f"{amount}{' ₽' if provider == 'enot' else '$'} через {provider}")
     return True
 
 
@@ -629,7 +754,7 @@ def pay(chat_id, message, provider, plan):
              provider_token="", currency="XTR", prices=[{"label": PLANS[plan][1], "amount": stars}])
         return
     database = db()
-    usd = price(plan)[1]
+    amount, shown = money(provider, plan)
     try:
         external, link = create_invoice(provider, chat_id, plan)
     except (OSError, KeyError, ValueError) as error:
@@ -637,9 +762,9 @@ def pay(chat_id, message, provider, plan):
         show(chat_id, (f"{e('cross')} Платёжная система сейчас не отвечает. Попробуйте позже или оплатите звёздами.", [[button("Назад", "back", data=f"plan:{plan}")]]), message)
         return
     invoice_id = database.execute("INSERT INTO invoices (provider, external, user, plan, amount, created) VALUES (?, ?, ?, ?, ?, ?)",
-                                  (provider, external, chat_id, plan, usd, int(time.time()))).lastrowid
+                                  (provider, external, chat_id, plan, amount, int(time.time()))).lastrowid
     show(chat_id, (
-        f"{e('money')} <b>Счёт на {usd}$</b> — {PLANS[plan][1]}\n\nОплатите по кнопке. Код придёт сам, обычно за несколько секунд.",
+        f"{e('money')} <b>Счёт на {shown}</b> — {PLANS[plan][1]}\n\nОплатите по кнопке. Код придёт сам, обычно за несколько секунд.",
         [[button("Оплатить", "money", url=link, style="success")],
          [button("Проверить оплату", "refresh", data=f"check:{invoice_id}")],
          [button("Назад", "back", data=f"plan:{plan}")]],
@@ -719,7 +844,7 @@ def on_callback(query):
     elif parts[0] == "plan" and len(parts) == 2 and parts[1] in PLANS:
         show(chat_id, methods(parts[1]), message)
     elif parts[0] == "pay" and len(parts) == 3 and parts[2] in PLANS:
-        if parts[1] == "stars" or (parts[1] == "cryptobot" and CRYPTOPAY_TOKEN) or (parts[1] == "xrocket" and XROCKET_KEY):
+        if parts[1] == "stars" or enabled(parts[1]):
             pay(chat_id, message, parts[1], parts[2])
     elif parts[0] == "check" and len(parts) == 2 and parts[1].isdigit():
         owner = db().execute("SELECT user FROM invoices WHERE id = ?", (int(parts[1]),)).fetchone()

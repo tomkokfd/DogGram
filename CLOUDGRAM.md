@@ -41,11 +41,13 @@ see the real Telegram profile.
 - `submodules/TelegramUI/Sources/CloudGramControlController.swift` — the panel.
 - `server/` — Python standard library only, one shared SQLite database (`cloudgram_db.py`):
   `cloudgram_server.py` (profiles and activation), `cloudgram_bot.py` (the bot: trials, Stars / CryptoBot /
-  xRocket payments, admin panel).
+  xRocket / ENOT (card, SBP, crypto) payments, admin panel).
 
 ## Server
 
 Both services run as the `cloudgram` user from `/opt/cloudgram` (`cloudgram.service`, `cloudgram-bot.service`).
+Payment keys (ENOT shop id and secret, xRocket, CryptoBot) are entered in the bot: Админка → Оплата. They are kept
+in the database, whose directory only the service user can read.
 The bot's tokens are entered on the server with `sh /opt/cloudgram/setup-bot.sh`; they are stored in
 `/etc/cloudgram-bot.env` and are not part of the repository. The license check is made by the app, so it
 stops casual sharing of the IPA, not a patched binary.
