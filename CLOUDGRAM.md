@@ -16,6 +16,10 @@ Triple-tap the Chats tab to open the CloudGram panel. It needs a subscription: a
 - Another user's profile can be shown in place of the own one (on this device only).
 - Stars and GRAM balances show the panel's numbers.
 - "Clear" in the panel brings the real profile back.
+- The GRAM balance screen has visual Top Up and Withdraw; their history exists only on the device.
+- In the market a collectible on sale opens its listings; a plain gift is sent from the panel.
+- The admin can block an account in the bot: the app shows a "blocked" screen, CloudGram features turn off and
+  the published profile is removed. The Telegram account is not affected.
 
 Other CloudGram users see the profile (not the Stars balance or sent gift messages). Users of the official app
 see the real Telegram profile.
