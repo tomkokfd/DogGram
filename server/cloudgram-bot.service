@@ -1,0 +1,23 @@
+[Unit]
+Description=CloudGram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cloudgram
+WorkingDirectory=/var/lib/cloudgram
+StateDirectory=cloudgram
+Environment=CLOUDGRAM_DB=/var/lib/cloudgram/cloudgram.db
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/cloudgram-bot.env
+ExecStart=/usr/bin/python3 /opt/cloudgram/cloudgram_bot.py
+Restart=always
+RestartSec=10
+MemoryMax=80M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

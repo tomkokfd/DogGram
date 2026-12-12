@@ -223,7 +223,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             guard let strongSelf = self else {
                 return
             }
-            strongSelf.pushViewController(CloudGramControlController(context: strongSelf.context), animated: true)
+            strongSelf.pushViewController(cloudGramPanelController(context: strongSelf.context), animated: true)
         }
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge

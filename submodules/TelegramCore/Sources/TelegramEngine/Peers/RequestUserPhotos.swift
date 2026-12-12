@@ -24,6 +24,10 @@ public struct TelegramPeerPhoto {
 }
 
 func _internal_requestPeerPhotos(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId) -> Signal<[TelegramPeerPhoto], NoError> {
+    var peerId = peerId
+    if peerId == accountPeerId, let cloneId = CloudGramStore.shared.clonePeerId(accountId: accountPeerId.toInt64()) {
+        peerId = PeerId(cloneId)
+    }
     return postbox.transaction{ transaction -> Peer? in
         return transaction.getPeer(peerId)
     }

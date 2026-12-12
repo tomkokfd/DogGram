@@ -246,9 +246,8 @@ public func giftPurchaseAlertController(
                 buyString = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
             }
         }
-        // CloudGram: a free send names no price. This also avoids a blank button, since buyString stays
-        // empty whenever the gift has no resale amount.
-        if context.engine.payments.cloudGramIsSandbox {
+        // CloudGram: a gift without a resale price is sent for free; don't leave the button blank.
+        if context.engine.payments.cloudGramIsSandbox && buyString.isEmpty {
             buyString = "Отправить подарок"
         }
         actions.append(.init(id: "buy", title: buyString, type: .default, action: {

@@ -5,13 +5,15 @@ Telegram it adds a visual sandbox: profile decorations, gifts and balances that 
 
 ## What the sandbox does
 
-Triple-tap the Settings tab to open the CloudGram panel. Once a value is saved there, the account is in the
-sandbox:
+Triple-tap the Chats tab to open the CloudGram panel. It needs a subscription: a code from the CloudGram bot
+(the admin account needs none). Once a value is saved there, the account is in the sandbox:
 
 - Premium star, check mark, Major / Hold badge, NFT usernames, display number, rating level, address, working
   hours, profile colours and emoji status are drawn over the real profile. Telegram's own data is not changed.
-- Gifts (generic and collectible) are sent, bought, upgraded, transferred and deleted for free. Nothing is
-  charged and nothing reaches Telegram.
+- Gifts (generic, sold out and locked ones included, and collectibles) are sent, bought, upgraded, transferred
+  and deleted inside CloudGram. They are paid from the panel balances; nothing reaches Telegram. A collectible
+  can also be assembled from a collection's model, backdrop and symbol.
+- Another user's profile can be shown in place of the own one (on this device only).
 - Stars and GRAM balances show the panel's numbers.
 - "Clear" in the panel brings the real profile back.
 
@@ -24,7 +26,16 @@ see the real Telegram profile.
 - `submodules/Postbox/Sources/PostboxDisplayOverlay.swift` — read-time overlay; the database keeps what
   Telegram sent.
 - `submodules/TelegramUI/Sources/CloudGramControlController.swift` — the panel.
-- `server/cloudgram_server.py` — the profile server (Python standard library only).
+- `server/` — Python standard library only, one shared SQLite database (`cloudgram_db.py`):
+  `cloudgram_server.py` (profiles and activation), `cloudgram_bot.py` (the bot: trials, Stars / CryptoBot /
+  xRocket payments, admin panel).
+
+## Server
+
+Both services run as the `cloudgram` user from `/opt/cloudgram` (`cloudgram.service`, `cloudgram-bot.service`).
+The bot's tokens are entered on the server with `sh /opt/cloudgram/setup-bot.sh`; they are stored in
+`/etc/cloudgram-bot.env` and are not part of the repository. The license check is made by the app, so it
+stops casual sharing of the IPA, not a patched binary.
 
 The `DogGram.*` UserDefaults keys and the `org.doggram.ios` bundle id are kept from earlier builds, so an
 update keeps the login and settings.

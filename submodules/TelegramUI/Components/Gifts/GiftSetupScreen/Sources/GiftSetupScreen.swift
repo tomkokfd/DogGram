@@ -503,7 +503,7 @@ private final class GiftSetupScreenComponent: Component {
             }
             let entities = generateChatInputTextEntities(textInputText)
             
-            if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction), let navigationController = environment.controller()?.navigationController as? NavigationController, let auctionContext = self.giftAuction {
+            if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction), !component.context.engine.payments.cloudGramIsSandbox, let navigationController = environment.controller()?.navigationController as? NavigationController, let auctionContext = self.giftAuction {
                 let controller = context.sharedContext.makeGiftAuctionBidScreen(
                     context: context,
                     toPeerId: peerId,
@@ -546,6 +546,22 @@ private final class GiftSetupScreenComponent: Component {
                 guard let self else {
                     return
                 }
+
+                if context.engine.payments.cloudGramIsSandbox {
+                    var errorText: String?
+                    if case .premium = component.subject {
+                        errorText = "Подарить Premium в CloudGram нельзя: это настоящая покупка."
+                    } else if context.engine.payments.cloudGramIsExpired {
+                        errorText = "Подписка CloudGram закончилась. Продлите её или нажмите «Очистить всё» в панели."
+                    } else if !context.engine.payments.cloudGramCharge(ton: false, amount: cloudGramPrice) {
+                        errorText = "Недостаточно звёзд на балансе CloudGram. Пополните его в панели CloudGram."
+                    }
+                    if let errorText {
+                        let alertController = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                        self.environment?.controller()?.present(alertController, in: .window(.root))
+                        return
+                    }
+                }
                 
                 self.inProgress = true
                 self.state?.updated()
@@ -554,7 +570,7 @@ private final class GiftSetupScreenComponent: Component {
                 
                 let signal: Signal<SendBotPaymentResult, SendBotPaymentFormError>
                 if component.context.engine.payments.cloudGramIsSandbox, case .starGift = component.subject {
-                    // CloudGram: no payment form is sent and no real Stars are spent.
+                    // CloudGram: the price was taken from the panel balance above; nothing reaches Telegram.
                     if case let .starGift(visualGift, _) = component.subject {
                         // Insert a local outgoing gift bubble into the chat so the visual gift is visible.
                         let _ = component.context.engine.payments.cloudGramSendGift(peerId: peerId, gift: .generic(visualGift), text: textInputText.string, entities: entities, hideName: self.hideName).startStandalone()
@@ -965,7 +981,7 @@ private final class GiftSetupScreenComponent: Component {
                     self.hideName = true
                 }
                 
-                if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction), let giftAuctionsManager = component.context.giftAuctionsManager {
+                if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction), !component.context.engine.payments.cloudGramIsSandbox, let giftAuctionsManager = component.context.giftAuctionsManager {
                     let _ = (giftAuctionsManager.auctionContext(for: .giftId(gift.id))
                     |> deliverOnMainQueue).start(next: { [weak self] auctionContext in
                         guard let self, let auctionContext else {
@@ -1939,7 +1955,7 @@ private final class GiftSetupScreenComponent: Component {
             }
             
             var buttonIsEnabled = true
-            var buttonString: String
+            let buttonString: String
             switch component.subject {
             case let .premium(product):
                 if self.payWithStars, let starsPrice = product.starsPrice {
@@ -1957,14 +1973,10 @@ private final class GiftSetupScreenComponent: Component {
                 let amountString = presentationStringsFormattedNumber(Int32(finalPrice), presentationData.dateTimeFormat.groupingSeparator)
                 let buttonTitle = isSelfGift ? environment.strings.Gift_Send_Buy : environment.strings.Gift_Send_Send
                 buttonString = "\(buttonTitle)  # \(amountString)"
-                if let availability = starGift.availability, availability.remains == 0 {
+                // CloudGram can send a sold out gift.
+                if let availability = starGift.availability, availability.remains == 0, !component.context.engine.payments.cloudGramIsSandbox {
                     buttonIsEnabled = false
                 }
-            }
-            
-            // CloudGram: sending costs nothing in the sandbox, so the button names no price here either.
-            if component.context.engine.payments.cloudGramIsSandbox {
-                buttonString = "Отправить подарок"
             }
             
             var buttonTitleItems: [AnyComponentWithIdentity<Empty>] = []

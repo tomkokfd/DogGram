@@ -4,17 +4,21 @@
 PUT /v1/profile          {"id": int, "token": str, "profile": object or null}
 GET /v1/profiles?since=N {"rev": int, "items": [{"id": int, "profile": object or null}], "more": bool}
 
+POST /v1/activate        {"code": str, "device": str, "user": int} {"ok": bool, "until": int, "bot": str, "error": str}
+POST /v1/license         {"device": str, "user": int}              {"ok": true, "until": int, "bot": str}
+
 The first publisher of an id binds it to its token.
 """
 import hashlib
 import hmac
 import json
 import os
-import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import cloudgram_db
 
 PORT = int(os.environ.get("CLOUDGRAM_PORT", "8790"))
 KEY = os.environ["CLOUDGRAM_KEY"]
@@ -28,10 +32,8 @@ lock = threading.Lock()
 slots = threading.BoundedSemaphore(8)
 hits = {}
 
-db = sqlite3.connect(DB_PATH, check_same_thread=False)
-db.execute("CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY, token TEXT NOT NULL, profile TEXT, rev INTEGER NOT NULL)")
-db.execute("CREATE INDEX IF NOT EXISTS profiles_rev ON profiles (rev)")
-db.commit()
+def database():
+    return cloudgram_db.connect(DB_PATH)
 
 
 def limited(address):
@@ -81,6 +83,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "since"})
         with slots:
             items, size, revision, more = [], 0, since, False
+            db = database()
             with lock:
                 latest = db.execute("SELECT COALESCE(MAX(rev), 0) FROM profiles").fetchone()[0]
                 if since > latest:
@@ -119,6 +122,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"error": "body"})
             digest = hashlib.sha256(token.encode()).hexdigest()
             encoded = None if profile is None else json.dumps(profile, separators=(",", ":"))
+            db = database()
             with lock:
                 row = db.execute("SELECT token FROM profiles WHERE id = ?", (user_id,)).fetchone()
                 if row and not hmac.compare_digest(row[0], digest):
@@ -127,8 +131,39 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(507, {"error": "full"})
                 revision = db.execute("SELECT COALESCE(MAX(rev), 0) FROM profiles").fetchone()[0] + 1
                 db.execute("INSERT OR REPLACE INTO profiles (id, token, profile, rev) VALUES (?, ?, ?, ?)", (user_id, digest, encoded, revision))
-                db.commit()
             self.reply(200, {"ok": True})
+
+    def do_POST(self):
+        if self.path not in ("/v1/activate", "/v1/license"):
+            return self.reply(404, {"error": "path"})
+        if not self.allowed():
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 2000:
+            return self.reply(413, {"error": "size"})
+        body = self.rfile.read(length)
+        with slots:
+            try:
+                data = json.loads(body)
+                device, user = data["device"], data["user"]
+                assert isinstance(device, str) and 16 <= len(device) <= 200
+                assert type(user) is int and 0 < user < 2 ** 63
+                code = data.get("code", "")
+                assert isinstance(code, str) and len(code) <= 40
+            except Exception:
+                return self.reply(400, {"error": "body"})
+            digest = hashlib.sha256(device.encode()).hexdigest()
+            db = database()
+            bot = cloudgram_db.setting(db, "bot_username")
+            if self.path == "/v1/license":
+                return self.reply(200, {"ok": True, "until": cloudgram_db.device_until(db, digest), "bot": bot})
+            until, error = cloudgram_db.activate(db, code.strip().upper(), digest, user)
+            if error:
+                return self.reply(200, {"ok": False, "error": error, "bot": bot})
+            self.reply(200, {"ok": True, "until": until, "bot": bot})
 
 
 if __name__ == "__main__":

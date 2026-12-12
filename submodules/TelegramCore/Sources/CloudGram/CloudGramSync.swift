@@ -7,6 +7,53 @@ private let cloudGramServer = "http://31.76.29.190:8790"
 private let cloudGramServerKey = "cg-7Qp2mXv9Lr4sTn8wKd3bHf6yJc1aZe5u"
 private let maxPublishedGifts = 100
 
+func cloudGramRequest(method: String, path: String, body: Data?, completion: @escaping ([String: Any]?) -> Void) {
+    guard let url = URL(string: cloudGramServer + path) else {
+        completion(nil)
+        return
+    }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
+    request.setValue(cloudGramServerKey, forHTTPHeaderField: "X-CloudGram-Key")
+    if let body {
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
+    URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
+        guard let data, let response = response as? HTTPURLResponse, response.statusCode == 200 else {
+            completion(nil)
+            return
+        }
+        completion((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+    }).resume()
+}
+
+/// A random secret kept in the Keychain (UserDefaults if the Keychain refuses).
+func cloudGramSecret(service: String, account: String) -> String {
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account
+    ]
+    var readQuery = query
+    readQuery[kSecReturnData as String] = true
+    readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    if SecItemCopyMatching(readQuery as CFDictionary, &item) == errSecSuccess, let data = item as? Data, let value = String(data: data, encoding: .utf8) {
+        return value
+    }
+
+    let fallbackKey = "\(service).Fallback.\(account)"
+    let value = UserDefaults.standard.string(forKey: fallbackKey) ?? (UUID().uuidString + UUID().uuidString)
+    var addQuery = query
+    addQuery[kSecValueData as String] = Data(value.utf8)
+    addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+    if SecItemAdd(addQuery as CFDictionary, nil) != errSecSuccess {
+        UserDefaults.standard.set(value, forKey: fallbackKey)
+    }
+    return value
+}
+
 /// Publishes this account's CloudGram profile and receives the profiles of other CloudGram users.
 /// Only visual profile values are sent; the panel's Stars balance stays on the device.
 public final class CloudGramSync {
@@ -17,6 +64,8 @@ public final class CloudGramSync {
     private var isPulling = false
     private var isPushing = false
     private var pushScheduled = false
+    private var tick = 0
+    private let licenseDisposable = MetaDisposable()
     private let refreshDisposable = DisposableSet()
 
     public init(account: Account) {
@@ -34,11 +83,19 @@ public final class CloudGramSync {
 
         self.queue.async { [self] in
             let timer = SwiftSignalKit.Timer(timeout: 60.0, repeat: true, completion: { [weak self] in
-                self?.push()
-                self?.pull()
+                guard let self else {
+                    return
+                }
+                self.tick += 1
+                if self.tick % 5 == 0 {
+                    self.refreshLicense()
+                }
+                self.push()
+                self.pull()
             }, queue: self.queue)
             self.timer = timer
             timer.start()
+            self.refreshLicense()
             self.push()
             self.pull()
         }
@@ -50,6 +107,11 @@ public final class CloudGramSync {
         }
         self.timer?.invalidate()
         self.refreshDisposable.dispose()
+        self.licenseDisposable.dispose()
+    }
+
+    private func refreshLicense() {
+        self.licenseDisposable.set(CloudGramLicense.refresh(peerId: self.account.peerId).startStrict())
     }
 
     private var accountId: Int64 {
@@ -68,27 +130,6 @@ public final class CloudGramSync {
             self.pushScheduled = false
             self.push()
         })
-    }
-
-    private func request(path: String, body: Data?, completion: @escaping ([String: Any]?) -> Void) {
-        guard let url = URL(string: cloudGramServer + path) else {
-            completion(nil)
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
-        request.setValue(cloudGramServerKey, forHTTPHeaderField: "X-CloudGram-Key")
-        if let body {
-            request.httpMethod = "PUT"
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
-            guard let data, let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                completion(nil)
-                return
-            }
-            completion((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
-        }).resume()
     }
 
     // MARK: - Publishing
@@ -114,11 +155,11 @@ public final class CloudGramSync {
         }
 
         let object: Any = encoded.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull()
-        guard let body = try? JSONSerialization.data(withJSONObject: ["id": accountId, "token": self.token(), "profile": object] as [String: Any]) else {
+        guard let body = try? JSONSerialization.data(withJSONObject: ["id": accountId, "token": cloudGramSecret(service: "CloudGram.Sync", account: "\(accountId)"), "profile": object] as [String: Any]) else {
             return
         }
         self.isPushing = true
-        self.request(path: "/v1/profile", body: body, completion: { [weak self] result in
+        cloudGramRequest(method: "PUT", path: "/v1/profile", body: body, completion: { [weak self] result in
             guard let self else {
                 return
             }
@@ -135,32 +176,6 @@ public final class CloudGramSync {
         })
     }
 
-    /// A random secret that lets only this device change the account's published profile.
-    private func token() -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "CloudGram.Sync",
-            kSecAttrAccount as String: "\(self.accountId)"
-        ]
-        var readQuery = query
-        readQuery[kSecReturnData as String] = true
-        readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        if SecItemCopyMatching(readQuery as CFDictionary, &item) == errSecSuccess, let data = item as? Data, let value = String(data: data, encoding: .utf8) {
-            return value
-        }
-
-        let fallbackKey = "CloudGram.Token.v1.\(self.accountId)"
-        let value = UserDefaults.standard.string(forKey: fallbackKey) ?? (UUID().uuidString + UUID().uuidString)
-        var addQuery = query
-        addQuery[kSecValueData as String] = Data(value.utf8)
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        if SecItemAdd(addQuery as CFDictionary, nil) != errSecSuccess {
-            UserDefaults.standard.set(value, forKey: fallbackKey)
-        }
-        return value
-    }
-
     // MARK: - Receiving
 
     private func pull() {
@@ -170,7 +185,7 @@ public final class CloudGramSync {
         self.isPulling = true
         let revisionKey = "CloudGram.Revision.v1.\(self.accountId)"
         let since = UserDefaults.standard.integer(forKey: revisionKey)
-        self.request(path: "/v1/profiles?since=\(since)", body: nil, completion: { [weak self] result in
+        cloudGramRequest(method: "GET", path: "/v1/profiles?since=\(since)", body: nil, completion: { [weak self] result in
             guard let self else {
                 return
             }
@@ -243,18 +258,19 @@ private func cloudGramRefreshedGift(account: Account, peerId: EnginePeer.Id, ite
         }
     case let .unique(uniqueGift):
         if uniqueGift.slug.hasPrefix("CloudGram") {
-            // Upgraded inside CloudGram: take the same attributes from the real upgrade preview.
-            return _internal_starGiftUpgradePreview(account: account, giftId: uniqueGift.giftId)
-            |> map { preview -> CloudGramGift in
-                guard let preview else {
+            // Made inside CloudGram: take the same attributes from the collection's real ones.
+            return _internal_getStarGiftUpgradeAttributes(account: account, giftId: uniqueGift.giftId)
+            |> take(1)
+            |> map { all -> CloudGramGift in
+                guard let all else {
                     return item
                 }
                 let attributes = uniqueGift.attributes.map { attribute -> StarGift.UniqueGift.Attribute in
                     switch attribute {
                     case let .model(name, _, _, _):
-                        return preview.attributes.first(where: { if case let .model(value, _, _, _) = $0 { return value == name } else { return false } }) ?? attribute
+                        return all.first(where: { if case let .model(value, _, _, _) = $0 { return value == name } else { return false } }) ?? attribute
                     case let .pattern(name, _, _):
-                        return preview.attributes.first(where: { if case let .pattern(value, _, _) = $0 { return value == name } else { return false } }) ?? attribute
+                        return all.first(where: { if case let .pattern(value, _, _) = $0 { return value == name } else { return false } }) ?? attribute
                     default:
                         return attribute
                     }

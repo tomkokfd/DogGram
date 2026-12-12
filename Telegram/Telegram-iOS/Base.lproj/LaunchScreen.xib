@@ -13,13 +13,24 @@
         <view contentMode="scaleToFill" id="O8c-13-3vw">
             <rect key="frame" x="0.0" y="0.0" width="1366" height="1024"/>
             <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/>
-            <color key="backgroundColor" systemColor="systemBackgroundColor"/>
+            <subviews>
+                <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="CloudGramLaunch" translatesAutoresizingMaskIntoConstraints="NO" id="cgL-og-o01">
+                    <rect key="frame" x="573" y="402" width="220" height="220"/>
+                    <constraints>
+                        <constraint firstAttribute="width" constant="220" id="cgW-id-th1"/>
+                        <constraint firstAttribute="height" constant="220" id="cgH-ei-gh1"/>
+                    </constraints>
+                </imageView>
+            </subviews>
+            <color key="backgroundColor" red="0.0" green="0.0" blue="0.0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <constraints>
+                <constraint firstItem="cgL-og-o01" firstAttribute="centerX" secondItem="O8c-13-3vw" secondAttribute="centerX" id="cgX-ce-nt1"/>
+                <constraint firstItem="cgL-og-o01" firstAttribute="centerY" secondItem="O8c-13-3vw" secondAttribute="centerY" id="cgY-ce-nt1"/>
+            </constraints>
             <point key="canvasLocation" x="139" y="117"/>
         </view>
     </objects>
     <resources>
-        <systemColor name="systemBackgroundColor">
-            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-        </systemColor>
+        <image name="CloudGramLaunch" width="220" height="220"/>
     </resources>
 </document>

@@ -27,7 +27,7 @@ public func buyStarGiftImpl(
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     
     let action: (CurrencyAmount.Currency, GiftMessageScreen.Result, @escaping () -> Void) -> Void = { currency, message, beforeCompletion in
-        // CloudGram sends for free, so there a gift needs no resale price and no balance.
+        // In CloudGram the price is paid from the panel balance, and a gift without a resale price is free.
         let isSandbox = context.engine.payments.cloudGramIsSandbox
         var resellAmountOrNil = uniqueGift.resellAmounts?.first(where: { $0.currency == currency })
         if resellAmountOrNil == nil, isSandbox {
@@ -155,7 +155,16 @@ public func buyStarGiftImpl(
             })
         }
         
-        if !isSandbox, finalPrice.currency == .stars, let starsContext = context.starsContext, let starsState = context.starsContext?.currentState, starsState.balance < finalPrice.amount {
+        if isSandbox {
+            let isExpired = context.engine.payments.cloudGramIsExpired
+            if isExpired || !context.engine.payments.cloudGramCanAfford(ton: finalPrice.currency == .ton, amount: finalPrice.amount.value) {
+                let text = isExpired ? "Подписка CloudGram закончилась. Продлите её или нажмите «Очистить всё» в панели." : "Недостаточно средств на балансе CloudGram. Пополните его в панели CloudGram."
+                getController()?.present(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                beforeCompletion()
+            } else {
+                proceed()
+            }
+        } else if finalPrice.currency == .stars, let starsContext = context.starsContext, let starsState = context.starsContext?.currentState, starsState.balance < finalPrice.amount {
             let _ = (starsTopUpOptions
              |> filter { $0 != nil }
              |> take(1)
@@ -210,7 +219,7 @@ public func buyStarGiftImpl(
                 )
                 controller.push(purchaseController)
             })
-        } else if !isSandbox, finalPrice.currency == .ton, let tonState = context.tonContext?.currentState, tonState.balance < finalPrice.amount {
+        } else if finalPrice.currency == .ton, let tonState = context.tonContext?.currentState, tonState.balance < finalPrice.amount {
             guard let controller = getController() else {
                 return
             }

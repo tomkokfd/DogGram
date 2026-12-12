@@ -1795,7 +1795,7 @@ public extension TelegramEngine {
         
         public func getCollectiblePhoneNumberInfo(phoneNumber: String) -> Signal<TelegramCollectibleItemInfo?, NoError> {
             if CloudGramStore.shared.isPhone(phoneNumber) {
-                return .single(cloudGramCollectibleInfo(subject: .phoneNumber(phoneNumber), price: "", date: 1_700_000_000, url: "https://fragment.com/number/\(phoneNumber)"))
+                return .single(cloudGramCollectibleInfo(subject: .phoneNumber(phoneNumber), price: CloudGramStore.shared.phonePrice(phoneNumber) ?? "", date: 1_700_000_000, url: "https://fragment.com/number/\(phoneNumber)"))
             }
             return self.account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: .inputCollectiblePhone(.init(phone: phoneNumber))))
             |> map(Optional.init)

@@ -1545,7 +1545,7 @@ public enum UpgradeStarGiftError {
 
 func _internal_buyStarGift(account: Account, slug: String, peerId: EnginePeer.Id, price: CurrencyAmount?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil) -> Signal<Never, BuyStarGiftError> {
     if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
-        return cloudGramBuyGift(account: account, slug: slug, peerId: peerId, text: text, entities: entities, hideName: hideName)
+        return cloudGramBuyGift(account: account, slug: slug, price: price, peerId: peerId, text: text, entities: entities, hideName: hideName)
     }
     let source: BotPaymentInvoiceSource = .starGiftResale(slug: slug, toPeerId: peerId, ton: price?.currency == .ton, hideName: hideName, text: text, entities: entities)
     return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: nil)
@@ -1902,6 +1902,10 @@ public enum CanSendGiftResult {
 }
 
 func _internal_checkCanSendStarGift(account: Account, giftId: Int64) -> Signal<CanSendGiftResult, NoError> {
+    // CloudGram sends the gift itself, so the server's restrictions don't apply.
+    if CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
+        return .single(.available)
+    }
     return account.network.request(Api.functions.payments.checkCanSendGift(giftId: giftId))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.payments.CheckCanSendGiftResult?, NoError> in
@@ -2026,6 +2030,11 @@ private final class ProfileGiftsContextImpl {
     ) {
         self.queue = queue
         self.account = account
+        // While another user's profile is shown in place of the own one, so are their gifts.
+        var peerId = peerId
+        if peerId == account.peerId, let cloneId = CloudGramStore.shared.clonePeerId(accountId: account.peerId.toInt64()) {
+            peerId = EnginePeer.Id(cloneId)
+        }
         self.peerId = peerId
         self.collectionId = collectionId
         self.sorting = sorting

@@ -45,6 +45,7 @@ struct CloudGramPanelSettings {
     }
 
     func apply(to profile: inout CloudGramProfile) {
+        profile.phonePrice = self.string("numberPrice")
         profile.premium = self.object["premiumDemo"] as? Bool == true
         profile.check = self.object["checkDemo"] as? Bool == true
         profile.badgeFromStatus = self.object["badgeFromStatus"] as? Bool == true
@@ -118,6 +119,7 @@ public final class CloudGramStore: @unchecked Sendable {
     private var localStates: [Int64: CloudGramLocalState] = [:]
     private var remoteProfiles: [Int64: CloudGramProfile] = [:]
     private var usernameOwners: [String: Int64] = [:]
+    private var clones: [Int64: (user: TelegramUser, cached: CachedUserData?)] = [:]
 
     private init() {
         if let data = try? Data(contentsOf: CloudGramStore.remoteCacheUrl),
@@ -168,7 +170,9 @@ public final class CloudGramStore: @unchecked Sendable {
     private func rebuild(accountId: Int64) {
         let settings = CloudGramPanelSettings.load(accountId: accountId)
         let state = self.localStates[accountId]
-        guard settings != nil || state != nil else {
+        self.clones.removeValue(forKey: accountId)
+        // Without a subscription the real profile is shown.
+        guard CloudGramLicense.isActive(accountId: accountId), settings != nil || state != nil else {
             self.ownProfiles.removeValue(forKey: accountId)
             return
         }
@@ -184,6 +188,12 @@ public final class CloudGramStore: @unchecked Sendable {
             profile.colorsOverridden = state.colorsOverridden
             profile.collectibleColor = state.collectibleColor
             profile.gifts = state.gifts
+            profile.cardStickers = state.cardStickers
+            profile.cardBackground = state.cardBackground
+            if let data = state.clonePeer, let user = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? TelegramUser {
+                let cached = state.cloneCachedData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? CachedUserData }
+                self.clones[accountId] = (user, cached)
+            }
         }
         self.ownProfiles[accountId] = profile
     }
@@ -226,7 +236,46 @@ public final class CloudGramStore: @unchecked Sendable {
     public func isSandbox(accountId: Int64) -> Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return self.ownProfiles[accountId] != nil || CloudGramPanelSettings.load(accountId: accountId) != nil
+        // Stays true after the subscription ends, so that nothing silently starts spending real Stars.
+        return self.localStates[accountId] != nil || CloudGramPanelSettings.load(accountId: accountId) != nil
+    }
+
+    public func isExpired(accountId: Int64) -> Bool {
+        return self.isSandbox(accountId: accountId) && !CloudGramLicense.isActive(accountId: accountId)
+    }
+
+    public func clonePeerId(accountId: Int64) -> Int64? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.clones[accountId]?.user.id.toInt64()
+    }
+
+    public func phonePrice(_ digits: String) -> String? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return (Array(self.ownProfiles.values) + Array(self.remoteProfiles.values)).first(where: { $0.phone == digits })?.phonePrice
+    }
+
+    /// Takes `amount` (Stars, or nano GRAM) from the panel balance. False if there isn't enough.
+    public func charge(accountId: Int64, ton: Bool, amount: Int64) -> Bool {
+        if amount <= 0 {
+            return true
+        }
+        guard CloudGramLicense.isActive(accountId: accountId), let settings = CloudGramPanelSettings.load(accountId: accountId), let current = ton ? settings.gramNano : settings.starsBalance, current >= amount else {
+            return false
+        }
+        var object = settings.object
+        if ton {
+            object["gram"] = NSDecimalNumber(mantissa: UInt64(current - amount), exponent: -9, isNegative: false).stringValue
+        } else {
+            object["stars"] = String(current - amount)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else {
+            return false
+        }
+        UserDefaults.standard.set(data, forKey: CloudGramPanelSettings.key(accountId: accountId))
+        NotificationCenter.default.post(name: cloudGramSettingsDidChangeNotification, object: nil)
+        return true
     }
 
     public func profile(peerId: Int64) -> CloudGramProfile? {
@@ -258,7 +307,7 @@ public final class CloudGramStore: @unchecked Sendable {
 
     /// The panel balance as `StarsContext` needs it: whole Stars, or nano units for GRAM.
     public func balance(accountId: Int64, ton: Bool) -> StarsAmount? {
-        guard let settings = CloudGramPanelSettings.load(accountId: accountId) else {
+        guard CloudGramLicense.isActive(accountId: accountId), let settings = CloudGramPanelSettings.load(accountId: accountId) else {
             return nil
         }
         if ton {
@@ -308,6 +357,7 @@ public final class CloudGramStore: @unchecked Sendable {
         var changed = [accountId]
         changed.append(contentsOf: (self.localStates[accountId]?.sentGifts.keys).map { $0.compactMap { Int64($0) } } ?? [])
         self.localStates.removeValue(forKey: accountId)
+        self.clones.removeValue(forKey: accountId)
         self.ownProfiles.removeValue(forKey: accountId)
         UserDefaults.standard.removeObject(forKey: CloudGramStore.localStateKey(accountId: accountId))
         UserDefaults.standard.removeObject(forKey: CloudGramPanelSettings.key(accountId: accountId))
@@ -361,9 +411,43 @@ public final class CloudGramStore: @unchecked Sendable {
 
     // MARK: - Overlay
 
+    private func clone(accountId: Int64) -> (user: TelegramUser, cached: CachedUserData?)? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.clones[accountId]
+    }
+
+    /// The own account dressed as somebody else: identity stays, everything visible is theirs.
+    private func dressed(_ user: TelegramUser, as other: TelegramUser) -> TelegramUser {
+        var result = user.withUpdatedNames(firstName: other.firstName, lastName: other.lastName)
+        result = result.withUpdatedUsername(other.username)
+        result = result.withUpdatedUsernames(other.usernames)
+        result = result.withUpdatedPhoto(other.photo)
+        result = result.withUpdatedPhone(other.phone)
+        var flags = result.flags
+        flags.remove([.isPremium, .isVerified])
+        flags.formUnion(other.flags.intersection([.isPremium, .isVerified]))
+        result = result.withUpdatedFlags(flags)
+        result = result.withUpdatedEmojiStatus(other.emojiStatus)
+        if let nameColor = other.nameColor {
+            result = result.withUpdatedNameColor(nameColor)
+        }
+        result = result.withUpdatedBackgroundEmojiId(other.backgroundEmojiId)
+        result = result.withUpdatedProfileColor(other.profileColor)
+        result = result.withUpdatedProfileBackgroundEmojiId(other.profileBackgroundEmojiId)
+        result = result.withUpdatedVerificationIconFileId(other.verificationIconFileId)
+        return result
+    }
+
     func overlay(peer: Peer) -> Peer {
-        guard let user = peer as? TelegramUser, let profile = self.profile(peerId: user.id.toInt64()) else {
+        guard var user = peer as? TelegramUser else {
             return peer
+        }
+        if let clone = self.clone(accountId: user.id.toInt64()) {
+            user = self.dressed(user, as: clone.user)
+        }
+        guard let profile = self.profile(peerId: user.id.toInt64()) else {
+            return user
         }
         var result = user
 
@@ -424,11 +508,26 @@ public final class CloudGramStore: @unchecked Sendable {
         }
         let id = peerId.toInt64()
         let profile = self.profile(peerId: id)
-        let giftCount = Int32(self.gifts(peerId: id).count)
-        if profile == nil && giftCount == 0 {
+        let clone = self.clone(accountId: id)
+        var giftCount = Int32(self.gifts(peerId: id).count)
+        if profile == nil && giftCount == 0 && clone == nil {
             return data
         }
         var result = cached
+        if let other = clone?.cached {
+            giftCount = 0
+            result = result.withUpdatedAbout(other.about)
+            result = result.withUpdatedPhoto(other.photo)
+            result = result.withUpdatedPersonalPhoto(other.personalPhoto)
+            result = result.withUpdatedBirthday(other.birthday)
+            result = result.withUpdatedBusinessHours(other.businessHours)
+            result = result.withUpdatedBusinessLocation(other.businessLocation)
+            result = result.withUpdatedStarRating(other.starRating)
+            result = result.withUpdatedStarGiftsCount(other.starGiftsCount)
+            result = result.withUpdatedPersonalChannel(other.personalChannel)
+            result = result.withUpdatedSavedMusic(other.savedMusic)
+            result = result.withUpdatedVerification(other.verification)
+        }
         if giftCount > (result.starGiftsCount ?? 0) {
             result = result.withUpdatedStarGiftsCount(giftCount)
         }
@@ -450,15 +549,36 @@ public final class CloudGramStore: @unchecked Sendable {
             let levelStars = Int64(level) * starsPerLevel
             result = result.withUpdatedStarRating(TelegramStarRating(level: level, currentLevelStars: levelStars, stars: levelStars, nextLevelStars: levelStars + starsPerLevel))
         }
-        if let gramNano = profile.gramNano {
+        let decorations = (profile.cardStickers ?? []) + (profile.cardBackground.flatMap { [$0] } ?? [])
+        if profile.gramNano != nil || !decorations.isEmpty {
+            let gramNano = profile.gramNano ?? 0
             // A stable placeholder address derived from the account id.
             var body = String(UInt64(bitPattern: id), radix: 36, uppercase: true)
             while body.count < 46 {
                 body += "0"
             }
             let address = result.walletCard?.address ?? ("UQ" + String(body.prefix(46)))
+            var stickers: [WalletCard.Sticker] = []
+            var background: WalletNftItem?
+            // Fixed places around the edges, so that the balance stays readable. The background gift
+            // takes the last one: it has to be on the card for its colours to apply.
+            let places: [(x: Double, y: Double, rotation: Double)] = [(83.0, 27.0, 12.0), (64.0, 76.0, -10.0), (87.0, 68.0, 6.0), (47.0, 24.0, -6.0)]
+            for gift in decorations {
+                guard case let .unique(uniqueGift) = gift else {
+                    continue
+                }
+                let nftAddress = "CG\(uniqueGift.slug)"
+                let item = WalletNftItem(collectionAddress: nil, address: nftAddress, ownerAddress: address, index: "0", name: uniqueGift.title, description: nil, image: nil, imageSmall: nil, contentUrl: nil, lottie: nil, attributes: nil, extra: nil, gift: uniqueGift)
+                if gift == profile.cardBackground {
+                    background = item
+                }
+                if stickers.count < places.count && !stickers.contains(where: { $0.nft.address == nftAddress }) {
+                    let place = places[stickers.count]
+                    stickers.append(WalletCard.Sticker(coordinates: MediaArea.Coordinates(x: place.x, y: place.y, width: 17.0, height: 27.0, rotation: place.rotation, cornerRadius: nil), nft: item))
+                }
+            }
             result = result.withUpdatedGramAddress(address)
-            result = result.withUpdatedWalletCard(WalletCard(address: address, balance: gramNano, stickers: result.walletCard?.stickers ?? []))
+            result = result.withUpdatedWalletCard(WalletCard(address: address, balance: gramNano, stickers: stickers, backgroundNft: background))
         }
         return result
     }

@@ -247,8 +247,70 @@ func cloudGramTransferGift(account: Account, reference: StarGiftReference, peerI
     }
 }
 
-/// Buying from the market: the gift is read by its link and delivered for free.
-func cloudGramBuyGift(account: Account, slug: String, peerId: EnginePeer.Id, text: String?, entities: [MessageTextEntity]?, hideName: Bool) -> Signal<Never, BuyStarGiftError> {
+func cloudGramMakeGift(_ gift: StarGift.Gift, attributes: [StarGift.UniqueGift.Attribute], owner: EnginePeer.Id) -> StarGift.UniqueGift {
+    let number = Int32.random(in: 1 ... 99999)
+    return StarGift.UniqueGift(id: Int64.random(in: 1 ... Int64.max), giftId: gift.id, title: gift.title ?? "Gift", number: number, slug: "CloudGram\(Int64.random(in: 100000000 ... 999999999))", owner: .peerId(owner), attributes: attributes, availability: StarGift.UniqueGift.Availability(issued: number, total: 100000), giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: gift.releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
+}
+
+/// Puts a collectible assembled in the panel onto the own profile.
+func cloudGramAddGift(account: Account, gift: StarGift.UniqueGift) -> Signal<Never, NoError> {
+    let item = CloudGramGift(id: newGiftId(), gift: .unique(gift), date: Int32(Date().timeIntervalSince1970), fromPeerId: nil, text: nil, hideName: false, savedToProfile: true, pinned: false)
+    CloudGramStore.shared.updateLocalState(accountId: account.peerId.toInt64()) { state in
+        state.gifts.append(item)
+    }
+    return cloudGramRefresh(account: account)
+}
+
+func cloudGramOwnCollectibles(accountId: Int64) -> [StarGift.UniqueGift] {
+    return CloudGramStore.shared.localState(accountId: accountId).gifts.compactMap { item in
+        if case let .unique(gift) = item.gift {
+            return gift
+        }
+        return nil
+    }
+}
+
+/// Shows `peerId`'s profile in place of the own one, on this device only. Nil brings the own one back.
+func cloudGramSetClone(account: Account, peerId: EnginePeer.Id?) -> Signal<Bool, NoError> {
+    let accountPeerId = account.peerId
+    return account.postbox.transaction { transaction -> Bool in
+        var user: TelegramUser?
+        var cached: CachedUserData?
+        if let peerId, peerId != accountPeerId {
+            user = transaction.getPeer(peerId) as? TelegramUser
+            if user == nil {
+                return false
+            }
+            cached = transaction.getPeerCachedData(peerId: peerId) as? CachedUserData
+        }
+        func encoded(_ object: PostboxCoding) -> Data {
+            let encoder = PostboxEncoder()
+            encoder.encodeRootObject(object)
+            return encoder.makeData()
+        }
+        CloudGramStore.shared.updateLocalState(accountId: accountPeerId.toInt64()) { state in
+            state.clonePeerId = user?.id.toInt64()
+            state.clonePeer = user.flatMap { encoded($0) }
+            state.cloneCachedData = cached.flatMap { encoded($0) }
+        }
+        transaction.refreshDisplayOverlay(peerIds: Set([accountPeerId]))
+        return true
+    }
+}
+
+func cloudGramSetCard(account: Account, stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?) -> Signal<Never, NoError> {
+    CloudGramStore.shared.updateLocalState(accountId: account.peerId.toInt64()) { state in
+        state.cardStickers = stickers.map { .unique($0) }
+        state.cardBackground = background.flatMap { .unique($0) }
+    }
+    return cloudGramRefresh(account: account)
+}
+
+/// Buying from the market: the gift is read by its link and paid for from the CloudGram balance.
+func cloudGramBuyGift(account: Account, slug: String, price: CurrencyAmount?, peerId: EnginePeer.Id, text: String?, entities: [MessageTextEntity]?, hideName: Bool) -> Signal<Never, BuyStarGiftError> {
+    if let price, !CloudGramStore.shared.charge(accountId: account.peerId.toInt64(), ton: price.currency == .ton, amount: price.amount.value) {
+        return .fail(.generic)
+    }
     return _internal_getUniqueStarGift(account: account, slug: slug)
     |> mapError { _ -> BuyStarGiftError in
         return .generic
@@ -314,15 +376,14 @@ func cloudGramUpgradeGift(account: Account, reference: StarGiftReference) -> Sig
                     attributes.append(attribute)
                 }
             }
-            let number = Int32.random(in: 1 ... 99999)
-            let uniqueGift = StarGift.UniqueGift(id: Int64.random(in: 1 ... Int64.max), giftId: genericGift.id, title: genericGift.title ?? "Gift", number: number, slug: "CloudGram\(Int64.random(in: 100000000 ... 999999999))", owner: .peerId(accountPeerId), attributes: attributes, availability: StarGift.UniqueGift.Availability(issued: number, total: 100000), giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: genericGift.releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
+            guard CloudGramStore.shared.charge(accountId: accountId, ton: false, amount: genericGift.upgradeStars ?? 0) else {
+                return .fail(.generic)
+            }
+            let uniqueGift = cloudGramMakeGift(genericGift, attributes: attributes, owner: accountPeerId)
             let item = CloudGramGift(id: newGiftId(), gift: .unique(uniqueGift), date: Int32(Date().timeIntervalSince1970), fromPeerId: nil, text: nil, hideName: false, savedToProfile: true, pinned: false)
             CloudGramStore.shared.updateLocalState(accountId: accountId) { state in
                 cloudGramRemove(state: &state, reference: reference)
                 state.gifts.append(item)
-            }
-            if let upgradeStars = genericGift.upgradeStars {
-                CloudGramStore.shared.addStars(accountId: accountId, delta: -upgradeStars)
             }
             let result = cloudGramStateGift(item, ownerPeerId: accountPeerId, isOwn: true, fromPeer: nil)
             return account.postbox.transaction { transaction -> ProfileGiftsContext.State.StarGift in

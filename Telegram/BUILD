@@ -365,6 +365,7 @@ filegroup(
     name = "LaunchScreen",
     srcs = glob([
         "Telegram-iOS/Base.lproj/LaunchScreen.xib",
+        "Telegram-iOS/CloudGramLaunch@*.png",
     ]),
 )
 

@@ -82,7 +82,8 @@ private func cloudGramBadgeImage(fileId: Int64, color: UIColor) -> UIImage? {
             }
             // The geometry is measured in a 630-unit square centred on the badge.
             context.translateBy(x: size.width / 2.0, y: size.height / 2.0)
-            context.scaleBy(x: size.width / 630.0, y: size.height / 630.0)
+            // The context's y axis points up; the measurements below have it pointing down.
+            context.scaleBy(x: size.width / 630.0, y: -size.height / 630.0)
 
             color.setFill()
             UIBezierPath(roundedRect: CGRect(x: -218.0, y: -218.0, width: 436.0, height: 436.0), cornerRadius: 36.0).fill()

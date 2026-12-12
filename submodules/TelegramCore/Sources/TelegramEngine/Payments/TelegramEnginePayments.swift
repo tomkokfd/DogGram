@@ -270,6 +270,52 @@ public extension TelegramEngine {
             return CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64())
         }
 
+        /// The CloudGram subscription has ended while the sandbox is still configured.
+        public var cloudGramIsExpired: Bool {
+            return CloudGramStore.shared.isExpired(accountId: self.account.peerId.toInt64())
+        }
+
+        /// Takes `amount` (Stars, or nano GRAM) from the CloudGram balance. False if there isn't enough.
+        public func cloudGramCharge(ton: Bool, amount: Int64) -> Bool {
+            return CloudGramStore.shared.charge(accountId: self.account.peerId.toInt64(), ton: ton, amount: amount)
+        }
+
+        public func cloudGramCanAfford(ton: Bool, amount: Int64) -> Bool {
+            if amount <= 0 {
+                return true
+            }
+            guard let balance = CloudGramStore.shared.balance(accountId: self.account.peerId.toInt64(), ton: ton) else {
+                return false
+            }
+            return balance.value >= amount
+        }
+
+        /// A collectible assembled from a collection's attributes, not yet added anywhere.
+        public func cloudGramPreviewGift(_ gift: StarGift.Gift, attributes: [StarGift.UniqueGift.Attribute]) -> StarGift.UniqueGift {
+            return cloudGramMakeGift(gift, attributes: attributes, owner: self.account.peerId)
+        }
+
+        public func cloudGramAddCustomGift(_ gift: StarGift.UniqueGift) -> Signal<Never, NoError> {
+            return cloudGramAddGift(account: self.account, gift: gift)
+        }
+
+        public func cloudGramCollectibles() -> [StarGift.UniqueGift] {
+            return cloudGramOwnCollectibles(accountId: self.account.peerId.toInt64())
+        }
+
+        public func cloudGramDecorateCard(stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?) -> Signal<Never, NoError> {
+            return cloudGramSetCard(account: self.account, stickers: stickers, background: background)
+        }
+
+        public var cloudGramClonePeerId: EnginePeer.Id? {
+            return CloudGramStore.shared.clonePeerId(accountId: self.account.peerId.toInt64()).flatMap { EnginePeer.Id($0) }
+        }
+
+        /// Shows another user's profile in place of the own one, on this device only.
+        public func cloudGramShowProfile(of peerId: EnginePeer.Id?) -> Signal<Bool, NoError> {
+            return cloudGramSetClone(account: self.account, peerId: peerId)
+        }
+
         /// The GRAM balance set in the CloudGram panel, in nano units.
         public var cloudGramGramBalance: Int64? {
             return CloudGramStore.shared.balance(accountId: self.account.peerId.toInt64(), ton: true)?.value

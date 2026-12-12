@@ -372,7 +372,9 @@ final class GiftOptionsScreenComponent: Component {
                     mainController = controller
                 }
                 if case let .generic(gift) = gift {
-                    if !skipDateCheck, let lockedUntilDate = gift.lockedUntilDate, currentTime < lockedUntilDate {
+                    // CloudGram sends any gift: locked, sold out, Premium only or sold at auction.
+                    let sendsDirectly = context.engine.payments.cloudGramIsSandbox && self.starsFilter != .resale
+                    if !skipDateCheck, !sendsDirectly, let lockedUntilDate = gift.lockedUntilDate, currentTime < lockedUntilDate {
                         self.loadingGiftId = gift.id
                         Queue.mainQueue().after(0.25) {
                             if self.loadingGiftId != nil {
@@ -419,20 +421,20 @@ final class GiftOptionsScreenComponent: Component {
                         return
                     }
                     
-                    if let perUserLimit = gift.perUserLimit, perUserLimit.remains == 0 && (gift.availability?.resale ?? 0) == 0 {
+                    if !sendsDirectly, let perUserLimit = gift.perUserLimit, perUserLimit.remains == 0 && (gift.availability?.resale ?? 0) == 0 {
                         let text = environment.strings.Gift_Options_Gift_BuyLimitReached(perUserLimit.total)
                         let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
                         let controller = UndoOverlayController(presentationData: presentationData, content: .sticker(context: component.context, file: gift.file, loop: true, title: nil, text: text, undoText: nil, customAction: nil), action: { _ in return false })
                         mainController.present(controller, in: .current)
                         return
                     }
-                    if gift.flags.contains(.requiresPremium) && !component.context.isPremium && !((gift.availability?.resale ?? 0) > 0) {
+                    if !sendsDirectly && gift.flags.contains(.requiresPremium) && !component.context.isPremium && !((gift.availability?.resale ?? 0) > 0) {
                         let controller = component.context.sharedContext.makePremiumIntroController(context: component.context, source: .premiumGift(gift.file), forceDark: false, dismissed: nil)
                         mainController.push(controller)
                         return
                     }
                     
-                    if gift.flags.contains(.isAuction) && !((gift.availability?.resale ?? 0) > 0) {
+                    if !sendsDirectly && gift.flags.contains(.isAuction) && !((gift.availability?.resale ?? 0) > 0) {
                         guard let giftAuctionsManager = component.context.giftAuctionsManager else {
                             return
                         }
@@ -530,7 +532,7 @@ final class GiftOptionsScreenComponent: Component {
                             }
                         }))
                     } else {
-                        if let availability = gift.availability, availability.remains == 0 || gift.perUserLimit?.remains == 0 || component.peerId.namespace == Namespaces.Peer.CloudChannel {
+                        if !sendsDirectly, let availability = gift.availability, availability.remains == 0 || gift.perUserLimit?.remains == 0 || component.peerId.namespace == Namespaces.Peer.CloudChannel {
                             if availability.resale > 0 {
                                 let storeController = component.context.sharedContext.makeGiftStoreController(
                                     context: component.context,

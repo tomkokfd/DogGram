@@ -53,6 +53,10 @@ public struct CloudGramProfile: Codable, Equatable {
     /// GRAM wallet card balance in nano units.
     public var gramNano: Int64?
     public var gifts: [CloudGramGift] = []
+    public var phonePrice: String?
+    /// GRAM card decoration: collectibles as stickers, and the one that colours the card.
+    public var cardStickers: [StarGift]?
+    public var cardBackground: StarGift?
 
     public init() {
     }
@@ -73,6 +77,12 @@ struct CloudGramLocalState: Codable, Equatable {
     var sentGifts: [String: [CloudGramGift]] = [:]
     /// Real gifts that were transferred or converted inside the sandbox.
     var hiddenReferences: [StarGiftReference] = []
+    /// Somebody else's profile shown in place of the own one, on this device only.
+    var clonePeerId: Int64?
+    var clonePeer: Data?
+    var cloneCachedData: Data?
+    var cardStickers: [StarGift]?
+    var cardBackground: StarGift?
 }
 
 /// Custom emoji ids that stand for the built-in "Major" and "Hold" badges. `EmojiStatusComponent` draws
