@@ -34,6 +34,7 @@ import PeerInfoStoryGridScreen
 import ShareWithPeersScreen
 import ChatEmptyNode
 import NewsScreen
+import AccountFreezeInfoScreen
 
 private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceholderNode {
     private var presentationData: PresentationData
@@ -90,6 +91,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private var presentationDataDisposable: Disposable?
     private var cloudGramScheduleTimer: Foundation.Timer?
     private var cloudGramSync: CloudGramSync?
+    private var cloudGramBlockObserver: NSObjectProtocol?
     private var presentationData: PresentationData
     
     private var detailsPlaceholderNode: DetailsChatPlaceholderNode?
@@ -115,6 +117,13 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         // CloudGram: publish this profile and receive those of other CloudGram users.
         self.cloudGramSync = CloudGramSync(account: context.account)
+
+        self.cloudGramBlockObserver = NotificationCenter.default.addObserver(forName: cloudGramBlockedDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.presentCloudGramBlockIfNeeded()
+        }
+        Queue.mainQueue().after(2.0, { [weak self] in
+            self?.presentCloudGramBlockIfNeeded()
+        })
 
         // CloudGram: deliver gifts whose scheduled time has passed, at launch and while the app runs.
         let _ = context.engine.payments.cloudGramSendDueGifts().startStandalone()
@@ -163,12 +172,27 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     deinit {
         self.cloudGramScheduleTimer?.invalidate()
+        if let cloudGramBlockObserver = self.cloudGramBlockObserver {
+            NotificationCenter.default.removeObserver(cloudGramBlockObserver)
+        }
         self.permissionsDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
     }
     
+    /// True if this account is blocked in CloudGram; the screen saying so is then on top.
+    @discardableResult
+    private func presentCloudGramBlockIfNeeded() -> Bool {
+        guard CloudGramLicense.isBlocked(peerId: self.context.account.peerId) else {
+            return false
+        }
+        if !self.viewControllers.contains(where: { $0 is AccountFreezeInfoScreen }) {
+            self.pushViewController(AccountFreezeInfoScreen(context: self.context, isCloudGramBlock: true))
+        }
+        return true
+    }
+
     public func getContactsController() -> ViewController? {
         return self.contactsController
     }
@@ -223,7 +247,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             guard let strongSelf = self else {
                 return
             }
-            strongSelf.pushViewController(cloudGramPanelController(context: strongSelf.context), animated: true)
+            if !strongSelf.presentCloudGramBlockIfNeeded() {
+                strongSelf.pushViewController(cloudGramPanelController(context: strongSelf.context), animated: true)
+            }
         }
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge

@@ -280,6 +280,11 @@ public extension TelegramEngine {
             return CloudGramStore.shared.charge(accountId: self.account.peerId.toInt64(), ton: ton, amount: amount)
         }
 
+        /// Tops up (positive) or withdraws (negative) the CloudGram GRAM balance, in nano units. Visual only.
+        public func cloudGramMoveGram(amount: Int64) -> Bool {
+            return CloudGramStore.shared.moveGram(accountId: self.account.peerId.toInt64(), amount: amount)
+        }
+
         public func cloudGramCanAfford(ton: Bool, amount: Int64) -> Bool {
             if amount <= 0 {
                 return true

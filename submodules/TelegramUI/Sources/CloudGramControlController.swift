@@ -13,6 +13,7 @@ import UndoUI
 import ConfettiEffect
 import ComponentFlow
 import GiftItemComponent
+import GiftOptionsScreen
 import SolidRoundedButtonNode
 import ChatScheduleTimeController
 import PeerNameColorScreen
@@ -436,6 +437,8 @@ private final class CloudGramPanel {
                     self.toast(controller, "Пробный период на этом устройстве уже использован.")
                 case .expired:
                     self.toast(controller, "Срок этого кода закончился.")
+                case .blocked:
+                    self.toast(controller, "Ваш аккаунт заблокирован в CloudGram.")
                 case .network:
                     self.toast(controller, "Нет связи с сервером CloudGram. Попробуйте ещё раз.")
                 }
@@ -685,7 +688,18 @@ private final class CloudGramPanel {
                         guard let panel, let controller else {
                             return
                         }
-                        panel.actionSheet(controller, title: "@\(name)", [("Удалить", true, { [weak panel] in
+                        panel.actionSheet(controller, title: "@\(name)", [("Изменить цену", false, { [weak panel, weak controller] in
+                            guard let panel, let controller else {
+                                return
+                            }
+                            panel.choosePrice(controller, name: name, current: username.price, apply: { [weak panel] price in
+                                panel?.update { settings in
+                                    if let index = settings.usernames.firstIndex(where: { $0.name == name }) {
+                                        settings.usernames[index].price = price
+                                    }
+                                }
+                            })
+                        }), ("Удалить", true, { [weak panel] in
                             panel?.update { $0.usernames.removeAll(where: { $0.name == name }) }
                         })])
                     })
@@ -709,24 +723,80 @@ private final class CloudGramPanel {
                 self.toast(controller, "Такой юзернейм уже добавлен.")
                 return
             }
-            // The next prompt opens after this one has finished dismissing.
+            // The next screen opens after this prompt has finished dismissing.
             Queue.mainQueue().after(0.35, { [weak self, weak controller] in
                 guard let self, let controller else {
                     return
                 }
-                self.prompt(controller, title: "Цена @\(name) в TON", value: "25", placeholder: "25") { [weak self, weak controller] priceValue in
+                self.choosePrice(controller, name: name, current: "", apply: { [weak self] price in
+                    self?.update { $0.usernames.append(CloudGramPanelUsername(name: name, price: price, currency: "TON", date: Int32(Date().timeIntervalSince1970))) }
+                })
+            })
+        }
+    }
+
+    /// What fragment.com shows for the username: its sale price, highest or minimum bid, in TON.
+    private func fragmentPrice(_ name: String) -> Signal<String?, NoError> {
+        return Signal { subscriber in
+            guard let url = URL(string: "https://fragment.com/username/\(name.lowercased())") else {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
+                return EmptyDisposable
+            }
+            var request = URLRequest(url: url, timeoutInterval: 8.0)
+            request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            let task = URLSession.shared.dataTask(with: request, completionHandler: { data, _, _ in
+                var price: String?
+                // Only the block with the name's own price counts: the rest of the page lists other names.
+                if let data, let page = String(data: data, encoding: .utf8), let start = page.range(of: "tm-section-bid-info"), let end = page.range(of: "tm-section-auction-info", range: start.upperBound ..< page.endIndex) {
+                    let block = page[start.upperBound ..< end.lowerBound]
+                    if let value = block.range(of: "icon-ton\">[0-9][0-9,]*", options: .regularExpression) {
+                        price = block[value].components(separatedBy: ">").last?.replacingOccurrences(of: ",", with: "")
+                    }
+                }
+                subscriber.putNext(price)
+                subscriber.putCompletion()
+            })
+            task.resume()
+            return ActionDisposable {
+                task.cancel()
+            }
+        }
+    }
+
+    private func choosePrice(_ controller: ViewController, name: String, current: String, apply: @escaping (String) -> Void) {
+        let loading = OverlayStatusController(theme: self.presentationData.theme, type: .loading(cancelled: nil))
+        controller.present(loading, in: .window(.root))
+        self.actionDisposable.set((self.fragmentPrice(name)
+        |> deliverOnMainQueue).startStrict(next: { [weak self, weak controller, weak loading] price in
+            loading?.dismiss()
+            guard let self, let controller else {
+                return
+            }
+            var options: [(String, Bool, () -> Void)] = []
+            if let price {
+                options.append(("Цена с Fragment — \(price) TON", false, {
+                    apply(price)
+                }))
+            }
+            options.append(("Своя цена…", false, { [weak self, weak controller] in
+                guard let self, let controller else {
+                    return
+                }
+                self.prompt(controller, title: "Цена @\(name) в TON", value: current.isEmpty ? (price ?? "") : current, placeholder: "25") { [weak self, weak controller] value in
                     guard let self, let controller else {
                         return
                     }
-                    let price = self.normalizedNumber(priceValue)
-                    guard let amount = Double(price), amount >= 0.0, amount <= 1.0e9 else {
+                    let normalized = self.normalizedNumber(value)
+                    guard let amount = Double(normalized), amount >= 0.0, amount <= 1.0e9 else {
                         self.toast(controller, "Введите цену числом, например 25.")
                         return
                     }
-                    self.update { $0.usernames.append(CloudGramPanelUsername(name: name, price: price, currency: "TON", date: Int32(Date().timeIntervalSince1970))) }
+                    apply(normalized)
                 }
-            })
-        }
+            }))
+            self.actionSheet(controller, title: price == nil ? "На Fragment нет цены для @\(name)." : "Цена @\(name)", options)
+        }))
     }
 
     // MARK: Balances and card
@@ -956,7 +1026,9 @@ private final class CloudGramPanel {
             if nft {
                 controller.push(self.context.sharedContext.makeGiftCollectiblesController(context: self.context, peerId: peerId))
             } else {
-                controller.push(self.context.sharedContext.makeGiftOptionsController(context: self.context, peerId: peerId, premiumOptions: [], hasBirthday: false, completion: nil))
+                let giftOptions = self.context.sharedContext.makeGiftOptionsController(context: self.context, peerId: peerId, premiumOptions: [], hasBirthday: false, completion: nil)
+                (giftOptions as? GiftOptionsScreen)?.cloudGramRegularOnly = true
+                controller.push(giftOptions)
             }
         }
         // A gift sent from the panel must never spend real Stars, so the sandbox has to be on.

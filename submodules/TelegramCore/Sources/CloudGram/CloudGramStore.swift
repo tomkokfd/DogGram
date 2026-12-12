@@ -317,6 +317,32 @@ public final class CloudGramStore: @unchecked Sendable {
         }
     }
 
+    /// Changes the GRAM balance by `amount` nano units and records it in the history. False if the panel
+    /// has no GRAM balance or there isn't enough of it.
+    public func moveGram(accountId: Int64, amount: Int64) -> Bool {
+        guard amount != 0, CloudGramLicense.isActive(accountId: accountId), let settings = CloudGramPanelSettings.load(accountId: accountId), let current = settings.gramNano else {
+            return false
+        }
+        let (updated, overflow) = current.addingReportingOverflow(amount)
+        guard !overflow, updated >= 0 else {
+            return false
+        }
+        var object = settings.object
+        object["gram"] = NSDecimalNumber(mantissa: UInt64(updated), exponent: -9, isNegative: false).stringValue
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else {
+            return false
+        }
+        // The history entry is stored first: the balance notification below redraws the history.
+        self.updateLocalState(accountId: accountId) { state in
+            var operations = state.walletOperations ?? []
+            operations.insert(CloudGramWalletOperation(id: "CloudGram-\(UUID().uuidString)", amount: amount, date: Int32(Date().timeIntervalSince1970)), at: 0)
+            state.walletOperations = Array(operations.prefix(100))
+        }
+        UserDefaults.standard.set(data, forKey: CloudGramPanelSettings.key(accountId: accountId))
+        NotificationCenter.default.post(name: cloudGramSettingsDidChangeNotification, object: nil)
+        return true
+    }
+
     /// Adds `delta` Stars to the panel balance, if the panel has one.
     public func addStars(accountId: Int64, delta: Int64) {
         guard delta != 0, let settings = CloudGramPanelSettings.load(accountId: accountId), let current = settings.starsBalance else {

@@ -1501,6 +1501,7 @@ func _internal_updateStarGiftAddedToProfile(account: Account, reference: StarGif
 func _internal_updateStarGiftsPinnedToTop(account: Account, peerId: EnginePeer.Id, references: [StarGiftReference]) -> Signal<Never, NoError> {
     if peerId == account.peerId && CloudGramStore.shared.isSandbox(accountId: account.peerId.toInt64()) {
         cloudGramSetPinnedGifts(account: account, references: references)
+        return .complete()
     }
     let references = references.filter { cloudGramGiftId($0) == nil }
     return account.postbox.transaction { transaction in
@@ -2010,6 +2011,7 @@ private final class ProfileGiftsContextImpl {
     private var notificationsEnabled: Bool?
     
     private var cloudGramGifts: [ProfileGiftsContext.State.StarGift] = []
+    private var cloudGramPinned: [StarGiftReference]?
     private let cloudGramDisposable = MetaDisposable()
     private var cloudGramObserver: NSObjectProtocol?
     
@@ -2059,10 +2061,15 @@ private final class ProfileGiftsContextImpl {
     private func reloadCloudGramGifts() {
         self.cloudGramDisposable.set((cloudGramStateGifts(account: self.account, peerId: self.peerId)
         |> deliverOn(self.queue)).startStrict(next: { [weak self] gifts in
-            guard let self, self.cloudGramGifts != gifts else {
+            guard let self else {
+                return
+            }
+            let pinned = self.peerId == self.account.peerId ? CloudGramStore.shared.localState(accountId: self.account.peerId.toInt64()).pinnedReferences : nil
+            guard self.cloudGramGifts != gifts || self.cloudGramPinned != pinned else {
                 return
             }
             self.cloudGramGifts = gifts
+            self.cloudGramPinned = pinned
             self.pushState()
         }))
     }
@@ -2097,15 +2104,46 @@ private final class ProfileGiftsContextImpl {
             }
             return cloudGramGiftId(reference) == nil && !hidden.contains(reference)
         }
-        if added.isEmpty {
+        var all = added + real
+        let order = self.peerId == self.account.peerId ? CloudGramStore.shared.localState(accountId: accountId).pinnedReferences : nil
+        if let order {
+            all = all.map { gift in
+                return gift.withPinnedToTop(gift.reference.flatMap { order.contains($0) } ?? false)
+            }
+        } else if added.isEmpty {
             return real
         }
-        let pinned = added.filter { $0.pinnedToTop } + real.filter { $0.pinnedToTop }
-        var rest = added.filter { !$0.pinnedToTop } + real.filter { !$0.pinnedToTop }
+        var pinned = all.filter { $0.pinnedToTop }
+        if let order {
+            pinned.sort { lhs, rhs in
+                return (lhs.reference.flatMap { order.firstIndex(of: $0) } ?? 0) < (rhs.reference.flatMap { order.firstIndex(of: $0) } ?? 0)
+            }
+        }
+        var rest = all.filter { !$0.pinnedToTop }
         if case .date = self.sorting {
             rest.sort { $0.date > $1.date }
         }
         return pinned + rest
+    }
+
+    /// Saves the pins of the own profile inside CloudGram, without asking Telegram. Returns false when the
+    /// pins are Telegram's own business.
+    private func cloudGramPin(_ change: (inout [StarGiftReference]) -> Void) -> Bool {
+        guard self.peerId == self.account.peerId, CloudGramStore.shared.isSandbox(accountId: self.account.peerId.toInt64()) else {
+            return false
+        }
+        let all = self.cloudGramMerged(self.gifts, with: self.cloudGramGifts)
+        var references = all.filter { $0.pinnedToTop }.compactMap { $0.reference }
+        change(&references)
+        for reference in references {
+            if let gift = all.first(where: { $0.reference == reference }), !gift.savedToProfile {
+                let _ = _internal_updateStarGiftAddedToProfile(account: self.account, reference: reference, added: true).startStandalone()
+            }
+        }
+        cloudGramSetPinnedGifts(account: self.account, references: references)
+        self.cloudGramPinned = references
+        self.pushState()
+        return true
     }
     
     deinit {
@@ -2344,6 +2382,14 @@ private final class ProfileGiftsContextImpl {
     }
     
     func updateStarGiftPinnedToTop(reference: StarGiftReference, pinnedToTop: Bool) {
+        if self.cloudGramPin({ references in
+            references.removeAll(where: { $0 == reference })
+            if pinnedToTop {
+                references.append(reference)
+            }
+        }) {
+            return
+        }
         var pinnedGifts = self.gifts.filter { $0.pinnedToTop }
         var saveToProfile = false
         if var gift = self.gifts.first(where: { $0.reference == reference }) {
@@ -2426,6 +2472,9 @@ private final class ProfileGiftsContextImpl {
     }
     
     public func updatePinnedToTopStarGifts(references: [StarGiftReference]) {
+        if self.cloudGramPin({ $0 = references }) {
+            return
+        }
         let existingGifts = Set(references)
         var saveSignals: [Signal<Never, NoError>] = []
         let currentPinnedGifts = self.gifts.filter { gift in

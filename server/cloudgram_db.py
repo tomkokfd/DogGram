@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS invoices (
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (device TEXT NOT NULL, user INTEGER NOT NULL, first INTEGER NOT NULL, PRIMARY KEY (device, user));
+CREATE TABLE IF NOT EXISTS bans (user INTEGER PRIMARY KEY, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, device TEXT NOT NULL, user INTEGER NOT NULL,
     code TEXT, created INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0
@@ -68,6 +69,29 @@ def connected(db, device, user):
     """Remembers an account that runs CloudGram on a device. The first time, the admin hears of it."""
     if db.execute("INSERT OR IGNORE INTO devices (device, user, first) VALUES (?, ?, ?)", (device, user, int(time.time()))).rowcount:
         add_event(db, "connect", device, user)
+
+
+def profile_id(user):
+    """The id the app publishes a profile under: Telegram's packed form of a user id."""
+    return (user & 0xffffffff) | ((user >> 32) << 35)
+
+
+def profile_user(value):
+    return (value & 0xffffffff) | ((value >> 35) << 32)
+
+
+def banned(db, user):
+    return db.execute("SELECT 1 FROM bans WHERE user = ?", (user,)).fetchone() is not None
+
+
+def ban(db, user):
+    db.execute("INSERT OR IGNORE INTO bans (user, created) VALUES (?, ?)", (user, int(time.time())))
+    # Others stop seeing the profile.
+    db.execute("UPDATE profiles SET profile = NULL, rev = (SELECT COALESCE(MAX(rev), 0) + 1 FROM profiles) WHERE id = ?", (profile_id(user),))
+
+
+def unban(db, user):
+    db.execute("DELETE FROM bans WHERE user = ?", (user,))
 
 
 def new_code(db, kind, days, owner, payment=None):

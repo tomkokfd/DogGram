@@ -339,7 +339,8 @@ def admin_home():
     rows = [
         [button("Выдать код", "gift", data="adm:give", style="success"), button("Отозвать код", "trash", data="adm:revoke", style="danger")],
         [button("Цены", "money", data="adm:prices"), button("Канал", "megaphone", data="adm:channel")],
-        [button("Рассылка", "send", data="adm:broadcast"), button("Обновить", "refresh", data="admin")],
+        [button("Рассылка", "send", data="adm:broadcast"), button("Блокировки", "lock", data="adm:bans", style="danger")],
+        [button("Обновить", "refresh", data="admin")],
         BACK,
     ]
     return caption, rows
@@ -351,7 +352,50 @@ ADMIN_BACK = [button("Назад", "back", data="admin")]
 pending = {}
 
 
+def bans_screen():
+    users = [row[0] for row in db().execute("SELECT user FROM bans ORDER BY created DESC LIMIT 20").fetchall()]
+    listing = "\n".join(f"{person(user)} · <code>{user}</code>" for user in users) or "Никто не заблокирован."
+    caption = (f"{e('lock')} <b>Блокировки в CloudGram</b>\n\n<blockquote>{listing}</blockquote>\n\n"
+               "Заблокированный увидит в приложении «Ваш аккаунт заблокирован!», а функции CloudGram отключатся в течение минуты.")
+    rows = [[button("Заблокировать", "lock", data="adm:ban", style="danger")]]
+    rows += [[button(f"Разблокировать {user}", "check", data=f"adm:unban:{user}", style="success")] for user in users]
+    return caption, rows + [ADMIN_BACK]
+
+
+def confirm_ban(user_id):
+    if user_id == ADMIN:
+        return "Себя заблокировать нельзя.", [ADMIN_BACK]
+    caption = f"{e('lock')} Заблокировать {person(user_id)} (<code>{user_id}</code>) в CloudGram?"
+    return caption, [[button("Да, заблокировать", "lock", data=f"adm:banok:{user_id}", style="danger")], ADMIN_BACK]
+
+
+def find_user(text):
+    """A Telegram id, or a @username of somebody the bot or the app has seen."""
+    if text.isdigit() and 0 < int(text) < 2 ** 52:
+        return int(text)
+    name = text.lstrip("@").lower()
+    if not name:
+        return None
+    known = db().execute("SELECT user FROM devices UNION SELECT id FROM users LIMIT 500").fetchall()
+    for (user_id,) in known:
+        try:
+            if api("getChat", {"chat_id": user_id}).get("username", "").lower() == name:
+                return user_id
+        except (ApiError, OSError):
+            pass
+    return None
+
+
 def admin_action(action, argument):
+    if action == "bans":
+        return bans_screen()
+    if action == "ban" and argument and argument.isdigit():
+        return confirm_ban(int(argument))
+    if action in ("banok", "unban") and argument and argument.isdigit():
+        user_id = int(argument)
+        if user_id != ADMIN:
+            (cloudgram_db.ban if action == "banok" else cloudgram_db.unban)(db(), user_id)
+        return bans_screen()
     if action == "give":
         if argument:
             code = cloudgram_db.new_code(db(), argument, 7 if argument == "trial" else PLANS[argument][0], ADMIN)
@@ -369,6 +413,7 @@ def admin_action(action, argument):
         "channel": f"{e('megaphone')} Пришлите @юзернейм канала или <code>off</code>. Бот должен быть администратором канала.",
         "broadcast": f"{e('send')} Пришлите сообщение, которое получат все пользователи.",
         "revoke": f"{e('trash')} Пришлите код, который нужно отозвать.",
+        "ban": f"{e('lock')} Пришлите ID или @юзернейм того, кого заблокировать.",
     }
     return prompts[action], [ADMIN_BACK]
 
@@ -412,6 +457,14 @@ def admin_input(message):
             answer = f"Теперь нужна подписка на {text}."
         else:
             answer = "Нужен юзернейм вида @channel или off."
+    elif action == "ban":
+        user_id = find_user(text)
+        if user_id:
+            show(ADMIN, confirm_ban(user_id))
+        else:
+            quietly("sendMessage", chat_id=ADMIN, text="Не нашёл такого. Пришлите числовой ID.")
+            show(ADMIN, bans_screen())
+        return
     else:
         changed = db().execute("UPDATE codes SET revoked = 1 WHERE code = ?", (text.upper(),)).rowcount
         answer = "Код отозван." if changed else "Такого кода нет."
@@ -474,6 +527,8 @@ def send_events():
     for event_id, kind, device, user_id, code, created in database.execute(
             "SELECT id, kind, device, user, code, created FROM events WHERE sent = 0 ORDER BY id LIMIT 5").fetchall():
         rows = [[button("Админка", "gear", data="admin")]]
+        if user_id != ADMIN:
+            rows.insert(0, [button("Заблокировать", "lock", data=f"adm:ban:{user_id}", style="danger")])
         try:
             call("sendMessage", rows=rows, chat_id=ADMIN, text=event_text(kind, device, user_id, code, created),
                  parse_mode="HTML", link_preview_options={"is_disabled": True})
@@ -622,6 +677,11 @@ def remember(user):
                  (user["id"], name, int(time.time())))
 
 
+def blocked_screen():
+    return (f"{e('lock')} <b>Ваш аккаунт заблокирован в CloudGram.</b>",
+            [[button("Подать апелляцию", "chat", url=f"https://t.me/{SUPPORT}")]])
+
+
 def on_callback(query):
     user = query["from"]
     data = query.get("data", "")
@@ -639,6 +699,9 @@ def on_callback(query):
         return
 
     if parts[0] in ("trial", "buy", "plan", "pay"):
+        if cloudgram_db.banned(db(), user["id"]):
+            show(chat_id, blocked_screen(), message)
+            return
         channel = missing_channel(user["id"])
         if channel:
             show(chat_id, subscribe_screen(channel, data), message)
@@ -732,7 +795,7 @@ def on_message(message):
     elif command == "/terms":
         show(chat_id, (TERMS, [BACK]))
     elif command == "/buy":
-        show(chat_id, buy())
+        show(chat_id, blocked_screen() if cloudgram_db.banned(db(), chat_id) else buy())
     else:
         show(chat_id, home(user))
 

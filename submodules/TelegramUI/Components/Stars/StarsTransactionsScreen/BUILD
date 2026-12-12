@@ -27,6 +27,7 @@ swift_library(
         "//submodules/PresentationDataUtils",
         "//submodules/Components/SheetComponent",
         "//submodules/UndoUI",
+        "//submodules/OverlayStatusController",
         "//submodules/TextFormat",
         "//submodules/TelegramUI/Components/ListSectionComponent",
         "//submodules/TelegramUI/Components/ListActionItemComponent",

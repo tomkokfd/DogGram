@@ -437,6 +437,7 @@ func cloudGramSetGiftSaved(account: Account, giftId: Int64, saved: Bool) {
             state.gifts[index].savedToProfile = saved
             if !saved {
                 state.gifts[index].pinned = false
+                state.pinnedReferences?.removeAll(where: { cloudGramGiftId($0) == giftId })
             }
         }
     }
@@ -445,6 +446,7 @@ func cloudGramSetGiftSaved(account: Account, giftId: Int64, saved: Bool) {
 func cloudGramSetPinnedGifts(account: Account, references: [StarGiftReference]) {
     let pinnedIds = Set(references.compactMap(cloudGramGiftId))
     CloudGramStore.shared.updateLocalState(accountId: account.peerId.toInt64()) { state in
+        state.pinnedReferences = references
         for index in 0 ..< state.gifts.count {
             state.gifts[index].pinned = pinnedIds.contains(state.gifts[index].id)
         }

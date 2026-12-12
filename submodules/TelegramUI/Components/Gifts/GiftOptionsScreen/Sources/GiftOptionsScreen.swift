@@ -374,6 +374,17 @@ final class GiftOptionsScreenComponent: Component {
                 if case let .generic(gift) = gift {
                     // CloudGram sends any gift: locked, sold out, Premium only or sold at auction.
                     let sendsDirectly = context.engine.payments.cloudGramIsSandbox && self.starsFilter != .resale
+                    // In the market a collectible on sale opens its listings; the plain gift is offered
+                    // only by the panel's "send a regular gift".
+                    if context.engine.payments.cloudGramIsSandbox && !controller.cloudGramRegularOnly && (gift.availability?.resale ?? 0) > 0 {
+                        let storeController = component.context.sharedContext.makeGiftStoreController(
+                            context: component.context,
+                            peerId: component.peerId,
+                            gift: gift
+                        )
+                        mainController.push(storeController)
+                        return
+                    }
                     if !skipDateCheck, !sendsDirectly, let lockedUntilDate = gift.lockedUntilDate, currentTime < lockedUntilDate {
                         self.loadingGiftId = gift.id
                         Queue.mainQueue().after(0.25) {
@@ -2035,6 +2046,8 @@ open class GiftOptionsScreen: ViewControllerComponentContainer, GiftOptionsScree
     public var parentController: () -> ViewController? = {
         return nil
     }
+    /// CloudGram: opened by "send a regular gift", so a gift is sent as is even if collectibles of it are on sale.
+    public var cloudGramRegularOnly = false
     
     public init(
         context: AccountContext,

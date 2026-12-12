@@ -64,7 +64,6 @@ public final class CloudGramSync {
     private var isPulling = false
     private var isPushing = false
     private var pushScheduled = false
-    private var tick = 0
     private let licenseDisposable = MetaDisposable()
     private let refreshDisposable = DisposableSet()
 
@@ -86,10 +85,7 @@ public final class CloudGramSync {
                 guard let self else {
                     return
                 }
-                self.tick += 1
-                if self.tick % 5 == 0 {
-                    self.refreshLicense()
-                }
+                self.refreshLicense()
                 self.push()
                 self.pull()
             }, queue: self.queue)

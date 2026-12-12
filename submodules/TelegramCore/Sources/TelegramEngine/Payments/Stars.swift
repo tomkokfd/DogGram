@@ -559,6 +559,31 @@ func cloudGramBalance(accountId: Int64, ton: Bool) -> StarsAmount? {
     return CloudGramStore.shared.balance(accountId: accountId, ton: ton)
 }
 
+/// `transactions` with CloudGram's own GRAM operations put on top, replacing any added before.
+private func cloudGramTransactions(_ transactions: [StarsContext.State.Transaction], accountId: Int64, ton: Bool, mode: StarsTransactionsContext.Mode) -> [StarsContext.State.Transaction] {
+    guard ton else {
+        return transactions
+    }
+    let operations = CloudGramStore.shared.localState(accountId: accountId).walletOperations ?? []
+    let local: [StarsContext.State.Transaction] = operations.compactMap { operation -> StarsContext.State.Transaction? in
+        switch mode {
+        case .all:
+            break
+        case .incoming:
+            if operation.amount < 0 {
+                return nil
+            }
+        case .outgoing:
+            if operation.amount > 0 {
+                return nil
+            }
+        }
+        let count = CurrencyAmount(amount: StarsAmount(value: operation.amount, nanos: 0), currency: .ton)
+        return StarsContext.State.Transaction(flags: [.isLocal], id: operation.id, count: count, date: operation.date, peer: .fragment, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: nil, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
+    }
+    return local + transactions.filter { !$0.id.hasPrefix("CloudGram-") }
+}
+
 private final class StarsContextImpl {
     private let account: Account
     fileprivate let peerId: EnginePeer.Id
@@ -586,7 +611,7 @@ private final class StarsContextImpl {
         // CloudGram: publish the panel's balance at once, so it shows without waiting for (or depending on)
         // a successful server response. updateState keeps re-applying it on every later refresh.
         if let demoBalance = cloudGramBalance(accountId: self.peerId.toInt64(), ton: ton) {
-            let seededState = StarsContext.State(flags: [], balance: demoBalance, subscriptions: [], canLoadMoreSubscriptions: false, transactions: [], canLoadMoreTransactions: false, isLoading: false)
+            let seededState = StarsContext.State(flags: [], balance: demoBalance, subscriptions: [], canLoadMoreSubscriptions: false, transactions: cloudGramTransactions([], accountId: self.peerId.toInt64(), ton: ton, mode: .all), canLoadMoreTransactions: false, isLoading: false)
             self._state = seededState
             self._statePromise.set(.single(seededState))
         }
@@ -664,7 +689,8 @@ private final class StarsContextImpl {
             return
         }
         let current = self._state
-        let updated = StarsContext.State(flags: current?.flags ?? [], balance: demoBalance, subscriptions: current?.subscriptions ?? [], canLoadMoreSubscriptions: current?.canLoadMoreSubscriptions ?? false, transactions: current?.transactions ?? [], canLoadMoreTransactions: current?.canLoadMoreTransactions ?? false, isLoading: false)
+        let transactions = cloudGramTransactions(current?.transactions ?? [], accountId: self.peerId.toInt64(), ton: self.ton, mode: .all)
+        let updated = StarsContext.State(flags: current?.flags ?? [], balance: demoBalance, subscriptions: current?.subscriptions ?? [], canLoadMoreSubscriptions: current?.canLoadMoreSubscriptions ?? false, transactions: transactions, canLoadMoreTransactions: current?.canLoadMoreTransactions ?? false, isLoading: false)
         self._state = updated
         self._statePromise.set(.single(updated))
     }
@@ -674,7 +700,8 @@ private final class StarsContextImpl {
         // CloudGram: if the panel sets a balance,
         // force the account's own Stars wallet to show it on every real screen, surviving server reloads.
         if let demoBalance = cloudGramBalance(accountId: self.peerId.toInt64(), ton: self.ton) {
-            state = StarsContext.State(flags: state.flags, balance: demoBalance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading)
+            let transactions = cloudGramTransactions(state.transactions, accountId: self.peerId.toInt64(), ton: self.ton, mode: .all)
+            state = StarsContext.State(flags: state.flags, balance: demoBalance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading)
         }
         self._state = state
         self._statePromise.set(.single(state))
@@ -1379,6 +1406,8 @@ private final class StarsTransactionsContextImpl {
     }
     
     private func updateState(_ state: StarsTransactionsContext.State) {
+        var state = state
+        state.transactions = cloudGramTransactions(state.transactions, accountId: self.peerId.toInt64(), ton: self.ton, mode: self.mode)
         self._state = state
         self._statePromise.set(.single(state))
     }

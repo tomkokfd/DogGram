@@ -780,13 +780,21 @@ final class StarsTransactionsScreenComponent: Component {
             }
             
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
+            let isCloudGramGram = component.starsContext.ton && component.context.engine.payments.cloudGramGramBalance != nil
+            let isRussian = environment.strings.baseLanguageCode == "ru"
+            let openCloudGramWallet: (Bool) -> Void = { [weak self] withdraw in
+                guard let self, let component = self.component, let controller = self.controller?() else {
+                    return
+                }
+                controller.push(cloudGramWalletController(context: component.context, withdraw: withdraw))
+            }
             let balanceSize = self.balanceView.update(
                 transition: .immediate,
                 component: AnyComponent(ListSectionComponent(
                     theme: environment.theme,
                     style: .glass,
                     header: nil,
-                    footer: component.starsContext.ton ? AnyComponent(MultilineTextComponent(
+                    footer: component.starsContext.ton && !isCloudGramGram ? AnyComponent(MultilineTextComponent(
                         text: .plain(balanceInfoString),
                         maximumNumberOfLines: 0,
                         highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
@@ -812,27 +820,33 @@ final class StarsTransactionsScreenComponent: Component {
                             count: self.starsState?.balance ?? StarsAmount.zero,
                             currency: component.starsContext.ton ? .ton : .stars,
                             rate: nil,
-                            actionTitle: component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment : (withdrawAvailable ? environment.strings.Stars_Intro_BuyShort : environment.strings.Stars_Intro_Buy),
-                            actionAvailable: (!premiumConfiguration.areStarsDisabled && !premiumConfiguration.isPremiumDisabled) && (!component.starsContext.ton || tonWithdrawAvailable),
+                            actionTitle: isCloudGramGram ? (isRussian ? "Пополнить" : "Top Up") : (component.starsContext.ton ? environment.strings.Ton_WithdrawViaFragment : (withdrawAvailable ? environment.strings.Stars_Intro_BuyShort : environment.strings.Stars_Intro_Buy)),
+                            actionAvailable: isCloudGramGram || ((!premiumConfiguration.areStarsDisabled && !premiumConfiguration.isPremiumDisabled) && (!component.starsContext.ton || tonWithdrawAvailable)),
                             actionIsEnabled: true,
                             actionIcon: component.starsContext.ton ? nil : PresentationResourcesItemList.itemListRoundTopupIcon(environment.theme),
                             action: { [weak self] in
                                 guard let self, let component = self.component else {
                                     return
                                 }
-                                if component.starsContext.ton {
+                                if isCloudGramGram {
+                                    openCloudGramWallet(false)
+                                } else if component.starsContext.ton {
                                     component.withdraw()
                                 } else {
                                     component.buy()
                                 }
                             },
-                            secondaryActionTitle: withdrawAvailable && !component.starsContext.ton ? environment.strings.Stars_Intro_Stats : nil,
+                            secondaryActionTitle: isCloudGramGram ? (isRussian ? "Вывести" : "Withdraw") : (withdrawAvailable && !component.starsContext.ton ? environment.strings.Stars_Intro_Stats : nil),
                             secondaryActionIcon: withdrawAvailable && !component.starsContext.ton ? PresentationResourcesItemList.itemListStatsIcon(environment.theme) : nil,
-                            secondaryAction: withdrawAvailable && !component.starsContext.ton ? { [weak self] in
+                            secondaryAction: isCloudGramGram || (withdrawAvailable && !component.starsContext.ton) ? { [weak self] in
                                 guard let self, let component = self.component else {
                                     return
                                 }
-                                component.withdraw()
+                                if isCloudGramGram {
+                                    openCloudGramWallet(true)
+                                } else {
+                                    component.withdraw()
+                                }
                             } : nil,
                             additionalAction: (premiumConfiguration.starsGiftsPurchaseAvailable && !premiumConfiguration.isPremiumDisabled && !component.starsContext.ton) ? AnyComponent(
                                 Button(

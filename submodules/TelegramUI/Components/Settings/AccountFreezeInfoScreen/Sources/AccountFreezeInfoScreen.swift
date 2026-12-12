@@ -22,6 +22,7 @@ private final class SheetContent: CombinedComponent {
     
     let context: AccountContext
     let configuration: AccountFreezeConfiguration
+    let isCloudGramBlock: Bool
     let openTerms: () -> Void
     let submitAppeal: () -> Void
     let dismiss: () -> Void
@@ -29,12 +30,14 @@ private final class SheetContent: CombinedComponent {
     init(
         context: AccountContext,
         configuration: AccountFreezeConfiguration,
+        isCloudGramBlock: Bool,
         openTerms: @escaping () -> Void,
         submitAppeal: @escaping () -> Void,
         dismiss: @escaping () -> Void
     ) {
         self.context = context
         self.configuration = configuration
+        self.isCloudGramBlock = isCloudGramBlock
         self.openTerms = openTerms
         self.submitAppeal = submitAppeal
         self.dismiss = dismiss
@@ -113,7 +116,7 @@ private final class SheetContent: CombinedComponent {
                         
             let title = title.update(
                 component: BalancedTextComponent(
-                    text: .plain(NSAttributedString(string: strings.FrozenAccount_Title, font: titleFont, textColor: textColor)),
+                    text: .plain(NSAttributedString(string: component.isCloudGramBlock ? "Ваш аккаунт заблокирован!" : strings.FrozenAccount_Title, font: titleFont, textColor: textColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0,
                     lineSpacing: 0.1
@@ -132,9 +135,9 @@ private final class SheetContent: CombinedComponent {
                 AnyComponentWithIdentity(
                     id: "violation",
                     component: AnyComponent(ParagraphComponent(
-                        title: strings.FrozenAccount_Violation_Title,
+                        title: component.isCloudGramBlock ? "Нарушение правил" : strings.FrozenAccount_Violation_Title,
                         titleColor: textColor,
-                        text: strings.FrozenAccount_Violation_TextNew,
+                        text: component.isCloudGramBlock ? "Ваш аккаунт заблокирован в CloudGram за нарушение правил." : strings.FrozenAccount_Violation_TextNew,
                         textColor: secondaryTextColor,
                         iconName: "Account Freeze/Violation",
                         iconColor: linkColor,
@@ -149,9 +152,9 @@ private final class SheetContent: CombinedComponent {
                 AnyComponentWithIdentity(
                     id: "readOnly",
                     component: AnyComponent(ParagraphComponent(
-                        title: strings.FrozenAccount_ReadOnly_Title,
+                        title: component.isCloudGramBlock ? "Функции отключены" : strings.FrozenAccount_ReadOnly_Title,
                         titleColor: textColor,
-                        text: strings.FrozenAccount_ReadOnly_Text,
+                        text: component.isCloudGramBlock ? "Оформление профиля, подарки и балансы CloudGram недоступны." : strings.FrozenAccount_ReadOnly_Text,
                         textColor: secondaryTextColor,
                         iconName: "Ads/Privacy",
                         iconColor: linkColor
@@ -163,9 +166,9 @@ private final class SheetContent: CombinedComponent {
                 AnyComponentWithIdentity(
                     id: "appeal",
                     component: AnyComponent(ParagraphComponent(
-                        title: strings.FrozenAccount_Appeal_Title,
+                        title: component.isCloudGramBlock ? "Подайте апелляцию" : strings.FrozenAccount_Appeal_Title,
                         titleColor: textColor,
-                        text: strings.FrozenAccount_Appeal_Text(dateString).string,
+                        text: component.isCloudGramBlock ? "Напишите в [поддержку CloudGram](appeal) @keepsere, чтобы блокировку пересмотрели." : strings.FrozenAccount_Appeal_Text(dateString).string,
                         textColor: secondaryTextColor,
                         iconName: "Account Freeze/Appeal",
                         iconColor: linkColor,
@@ -189,7 +192,7 @@ private final class SheetContent: CombinedComponent {
             contentSize.height += spacing + 2.0
             
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0)
-            let buttonAttributedString = NSMutableAttributedString(string: strings.FrozenAccount_SubmitAppeal, font: Font.semibold(17.0), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonAttributedString = NSMutableAttributedString(string: component.isCloudGramBlock ? "Подать апелляцию" : strings.FrozenAccount_SubmitAppeal, font: Font.semibold(17.0), textColor: environment.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
             let actionButton = actionButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
@@ -219,7 +222,7 @@ private final class SheetContent: CombinedComponent {
             contentSize.height += actionButton.size.height
             contentSize.height += 8.0
             
-            let closeAttributedString = NSMutableAttributedString(string: strings.FrozenAccount_Understood, font: Font.regular(17.0), textColor: environment.theme.list.itemCheckColors.fillColor, paragraphAlignment: .center)
+            let closeAttributedString = NSMutableAttributedString(string: component.isCloudGramBlock ? "Понятно" : strings.FrozenAccount_Understood, font: Font.regular(17.0), textColor: environment.theme.list.itemCheckColors.fillColor, paragraphAlignment: .center)
             let closeButton = closeButton.update(
                 component: ButtonComponent(
                     background: ButtonComponent.Background(
@@ -259,17 +262,20 @@ private final class SheetContainerComponent: CombinedComponent {
     
     let context: AccountContext
     let configuration: AccountFreezeConfiguration
+    let isCloudGramBlock: Bool
     let openTerms: () -> Void
     let submitAppeal: () -> Void
     
     init(
         context: AccountContext,
         configuration: AccountFreezeConfiguration,
+        isCloudGramBlock: Bool,
         openTerms: @escaping () -> Void,
         submitAppeal: @escaping () -> Void
     ) {
         self.context = context
         self.configuration = configuration
+        self.isCloudGramBlock = isCloudGramBlock
         self.openTerms = openTerms
         self.submitAppeal = submitAppeal
     }
@@ -297,6 +303,7 @@ private final class SheetContainerComponent: CombinedComponent {
                     content: AnyComponent<EnvironmentType>(SheetContent(
                         context: context.component.context,
                         configuration: context.component.configuration,
+                        isCloudGramBlock: context.component.isCloudGramBlock,
                         openTerms: context.component.openTerms,
                         submitAppeal: context.component.submitAppeal,
                         dismiss: {
@@ -374,7 +381,8 @@ public final class AccountFreezeInfoScreen: ViewControllerComponentContainer {
     private let context: AccountContext
     
     public init(
-        context: AccountContext
+        context: AccountContext,
+        isCloudGramBlock: Bool = false
     ) {
         self.context = context
         
@@ -386,6 +394,7 @@ public final class AccountFreezeInfoScreen: ViewControllerComponentContainer {
             component: SheetContainerComponent(
                 context: context,
                 configuration: configuration,
+                isCloudGramBlock: isCloudGramBlock,
                 openTerms: {
                     openTermsImpl?()
                 },
@@ -410,7 +419,8 @@ public final class AccountFreezeInfoScreen: ViewControllerComponentContainer {
             }
         }
         submitAppealImpl = { [weak self] in
-            guard let self, let navigationController = self.navigationController as? NavigationController, let url = configuration.freezeAppealUrl else {
+            let appealUrl = isCloudGramBlock ? "https://t.me/keepsere" : configuration.freezeAppealUrl
+            guard let self, let navigationController = self.navigationController as? NavigationController, let url = appealUrl else {
                 return
             }
             Queue.mainQueue().after(0.4) {

@@ -5,7 +5,7 @@ PUT /v1/profile          {"id": int, "token": str, "profile": object or null}
 GET /v1/profiles?since=N {"rev": int, "items": [{"id": int, "profile": object or null}], "more": bool}
 
 POST /v1/activate        {"code": str, "device": str, "user": int} {"ok": bool, "until": int, "bot": str, "error": str}
-POST /v1/license         {"device": str, "user": int}              {"ok": true, "until": int, "bot": str}
+POST /v1/license         {"device": str, "user": int}              {"ok": true, "until": int, "blocked": bool, "bot": str}
 
 The first publisher of an id binds it to its token.
 """
@@ -124,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
             encoded = None if profile is None else json.dumps(profile, separators=(",", ":"))
             db = database()
             with lock:
+                if cloudgram_db.banned(db, cloudgram_db.profile_user(user_id)):
+                    return self.reply(403, {"error": "blocked"})
                 row = db.execute("SELECT token FROM profiles WHERE id = ?", (user_id,)).fetchone()
                 if row and not hmac.compare_digest(row[0], digest):
                     return self.reply(409, {"error": "owner"})
@@ -158,9 +160,13 @@ class Handler(BaseHTTPRequestHandler):
             digest = hashlib.sha256(device.encode()).hexdigest()
             db = database()
             bot = cloudgram_db.setting(db, "bot_username")
+            blocked = cloudgram_db.banned(db, user)
             if self.path == "/v1/license":
                 cloudgram_db.connected(db, digest, user)
-                return self.reply(200, {"ok": True, "until": cloudgram_db.device_until(db, digest), "bot": bot})
+                until = 0 if blocked else cloudgram_db.device_until(db, digest)
+                return self.reply(200, {"ok": True, "until": until, "blocked": blocked, "bot": bot})
+            if blocked:
+                return self.reply(200, {"ok": False, "error": "blocked", "blocked": True, "bot": bot})
             until, error = cloudgram_db.activate(db, code.strip().upper(), digest, user)
             if error:
                 return self.reply(200, {"ok": False, "error": error, "bot": bot})

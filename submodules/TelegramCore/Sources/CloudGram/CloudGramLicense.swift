@@ -8,8 +8,12 @@ public enum CloudGramActivationResult: Equatable {
     case usedOnAnotherDevice
     case trialAlreadyUsed
     case expired
+    case blocked
     case network
 }
+
+/// Posted when the CloudGram server blocks or unblocks an account of this device.
+public let cloudGramBlockedDidChangeNotification = Notification.Name("CloudGramBlockedDidChange")
 
 /// The CloudGram subscription of this device. Codes are issued by the CloudGram bot and bound to the
 /// first device that activates them.
@@ -18,7 +22,19 @@ public enum CloudGramLicense {
     private static let untilKey = "CloudGram.License.Until.v1"
     private static let botKey = "CloudGram.License.Bot.v1"
 
+    private static func blockedKey(_ userId: Int64) -> String {
+        return "CloudGram.Blocked.v1.\(userId)"
+    }
+
+    /// Blocked in CloudGram by its administrator; the Telegram account itself is not affected.
+    public static func isBlocked(peerId: EnginePeer.Id) -> Bool {
+        return UserDefaults.standard.bool(forKey: blockedKey(peerId.id._internalGetInt64Value()))
+    }
+
     static func isActive(accountId: Int64) -> Bool {
+        if UserDefaults.standard.bool(forKey: blockedKey(PeerId(accountId).id._internalGetInt64Value())) {
+            return false
+        }
         if PeerId(accountId).id._internalGetInt64Value() == adminUserId {
             return true
         }
@@ -43,7 +59,14 @@ public enum CloudGramLicense {
         return UserDefaults.standard.string(forKey: botKey)
     }
 
-    private static func store(_ result: [String: Any]) {
+    private static func store(_ result: [String: Any], peerId: EnginePeer.Id) {
+        if let blocked = result["blocked"] as? Bool, blocked != isBlocked(peerId: peerId) {
+            UserDefaults.standard.set(blocked, forKey: blockedKey(peerId.id._internalGetInt64Value()))
+            // The server dropped the profile: publish it anew once the block is lifted.
+            UserDefaults.standard.removeObject(forKey: "CloudGram.Published.v1.\(peerId.toInt64())")
+            NotificationCenter.default.post(name: cloudGramSettingsDidChangeNotification, object: nil)
+            NotificationCenter.default.post(name: cloudGramBlockedDidChangeNotification, object: nil)
+        }
         if let bot = result["bot"] as? String, !bot.isEmpty {
             UserDefaults.standard.set(bot, forKey: botKey)
         }
@@ -86,10 +109,13 @@ public enum CloudGramLicense {
                 return .network
             }
             if result["ok"] as? Bool == true, let until = (result["until"] as? NSNumber)?.intValue {
-                store(result)
+                store(result, peerId: peerId)
                 return .success(until: Int32(clamping: until))
             }
             switch result["error"] as? String {
+            case "blocked":
+                store(result, peerId: peerId)
+                return .blocked
             case "used":
                 return .usedOnAnotherDevice
             case "trial":
@@ -107,7 +133,7 @@ public enum CloudGramLicense {
         return request(path: "/v1/license", peerId: peerId, code: nil)
         |> mapToSignal { result -> Signal<Never, NoError> in
             if let result, result["ok"] as? Bool == true {
-                store(result)
+                store(result, peerId: peerId)
             }
             return .complete()
         }

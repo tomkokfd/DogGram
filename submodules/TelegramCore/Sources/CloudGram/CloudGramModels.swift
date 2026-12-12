@@ -62,6 +62,14 @@ public struct CloudGramProfile: Codable, Equatable {
     }
 }
 
+/// A visual top up or withdrawal of the CloudGram GRAM balance, shown in the balance history.
+struct CloudGramWalletOperation: Codable, Equatable {
+    var id: String
+    /// Nano GRAM; negative for a withdrawal.
+    var amount: Int64
+    var date: Int32
+}
+
 /// The part of the sandbox that is not edited in the panel but changed from Telegram's own screens.
 struct CloudGramLocalState: Codable, Equatable {
     var emojiStatus: PeerEmojiStatus?
@@ -83,6 +91,9 @@ struct CloudGramLocalState: Codable, Equatable {
     var cloneCachedData: Data?
     var cardStickers: [StarGift]?
     var cardBackground: StarGift?
+    var walletOperations: [CloudGramWalletOperation]?
+    /// The own profile's pinned gifts in order, real and CloudGram ones alike; nil until the first pin.
+    var pinnedReferences: [StarGiftReference]?
 }
 
 /// Custom emoji ids that stand for the built-in "Major" and "Hold" badges. `EmojiStatusComponent` draws
