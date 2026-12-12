@@ -1595,7 +1595,7 @@ private final class WalletSendScreenComponent: Component {
             let isCloudGram = walletUsesCloudGramBalance(context: component.context)
             let amount = self.amount
             if isCloudGram {
-                guard !self.recipientAddress.isEmpty, amount <= (component.context.engine.payments.cloudGramGramBalance ?? 0) else {
+                guard amount <= (component.context.engine.payments.cloudGramGramBalance ?? 0) else {
                     return
                 }
                 self.amountField.endEditing(true)
@@ -3007,7 +3007,8 @@ private final class WalletSendScreenComponent: Component {
                         + " " + self.currentFiatCurrency.code
                 }
             }
-            let hasRecipient = !self.recipientAddress.isEmpty
+            // CloudGram sends nothing, so an address is optional there.
+            let hasRecipient = !self.recipientAddress.isEmpty || walletUsesCloudGramBalance(context: component.context)
             let canSend = hasAmount
                 && hasRecipient
                 && !self.isPreparingTransfer

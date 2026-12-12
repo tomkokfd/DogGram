@@ -29,6 +29,8 @@ see the real Telegram profile.
 - The app asks the server about a block every 4 seconds, so the block screen appears without a relaunch.
 - The sandbox never requests Telegram's payment forms for gifts or Premium.
 
+- The panel's «Карточка GRAM» is Telegram's card editor (hold a gift, drop it on the card, turn and resize it); the layout is saved locally and shown to other CloudGram users.
+
 ## Code
 
 - `submodules/TelegramCore/Sources/CloudGram/` — models, store, gift operations and profile sync.

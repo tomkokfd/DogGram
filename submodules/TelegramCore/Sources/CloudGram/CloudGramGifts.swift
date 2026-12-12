@@ -313,8 +313,9 @@ func cloudGramSetClone(account: Account, peerId: EnginePeer.Id?) -> Signal<Bool,
     }
 }
 
-func cloudGramSetCard(account: Account, stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?) -> Signal<Never, NoError> {
+func cloudGramSetCard(account: Account, stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?, placements: [CloudGramCardPlacement]) -> Signal<Never, NoError> {
     CloudGramStore.shared.updateLocalState(accountId: account.peerId.toInt64()) { state in
+        state.cardPlacements = placements
         state.cardStickers = stickers.map { .unique($0) }
         state.cardBackground = background.flatMap { .unique($0) }
     }

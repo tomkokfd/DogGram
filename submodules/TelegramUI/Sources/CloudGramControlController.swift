@@ -1,3 +1,5 @@
+import WalletScreen
+import WalletContext
 import Foundation
 import UIKit
 import Display
@@ -393,7 +395,9 @@ private final class CloudGramPanel {
             guard let self, let controller else {
                 return
             }
-            controller.push(self.cardController())
+            if let cardController = self.cardController() {
+                controller.push(cardController)
+            }
         })
         result.add("balanceInfo", .info("Подарки и покупки на маркете оплачиваются с этих балансов."))
 
@@ -832,93 +836,11 @@ private final class CloudGramPanel {
         }
     }
 
-    private func cardController() -> ViewController {
-        final class Selection {
-            var stickers: [String] = []
-            var background: String?
+    private func cardController() -> ViewController? {
+        guard let walletContext = self.context.walletContext else {
+            return nil
         }
-        let selection = Selection()
-        let current = CloudGramStore.shared.profile(peerId: self.accountId)
-        for gift in current?.cardStickers ?? [] {
-            if case let .unique(uniqueGift) = gift {
-                selection.stickers.append(uniqueGift.slug)
-            }
-        }
-        if case let .unique(uniqueGift) = current?.cardBackground {
-            selection.background = uniqueGift.slug
-        }
-
-        return self.listController(title: "Карточка GRAM", rows: { panel, controller in
-            let gifts = panel.context.engine.payments.cloudGramCollectibles()
-            let apply: () -> Void = { [weak panel] in
-                guard let panel else {
-                    return
-                }
-                let stickers = selection.stickers.compactMap { slug in gifts.first(where: { $0.slug == slug }) }
-                let background = gifts.first(where: { $0.slug == selection.background })
-                let _ = panel.context.engine.payments.cloudGramDecorateCard(stickers: stickers, background: background).startStandalone()
-                panel.refresh()
-            }
-            func name(_ gift: StarGift.UniqueGift) -> String {
-                return "\(gift.title) #\(gift.number)"
-            }
-
-            var result = CloudGramRows()
-            result.nextSection("БАЛАНС НА КАРТОЧКЕ")
-            let gram = panel.settings.gram
-            result.add("balance", .disclosure("GRAM", gram.isEmpty ? "Не задан" : gram), action: { [weak panel, weak controller] in
-                guard let panel, let controller else {
-                    return
-                }
-                panel.editBalance(controller, ton: true)
-            })
-
-            if gifts.isEmpty {
-                result.nextSection()
-                result.add("empty", .info("Чтобы украсить карточку, сначала добавьте NFT: «Создать свой NFT» или «Добавить NFT по ссылке»."))
-                return result.rows
-            }
-
-            result.nextSection("ФОН")
-            let backgroundGift = gifts.first(where: { $0.slug == selection.background })
-            result.add("background", .disclosure("Фон карточки", backgroundGift.map(name) ?? "Обычный"), action: { [weak panel, weak controller] in
-                guard let panel, let controller else {
-                    return
-                }
-                var options: [(String, Bool, () -> Void)] = gifts.prefix(12).map { gift -> (String, Bool, () -> Void) in
-                    return (name(gift), false, {
-                        selection.background = gift.slug
-                        apply()
-                    })
-                }
-                options.append(("Обычный фон", true, {
-                    selection.background = nil
-                    apply()
-                }))
-                panel.actionSheet(controller, title: "Карточка получит цвета фона подарка", options)
-            })
-
-            result.nextSection("НАКЛЕЙКИ (ДО ТРЁХ)")
-            for gift in gifts.prefix(50) {
-                let slug = gift.slug
-                result.add("sticker:\(slug)", .toggle(name(gift), selection.stickers.contains(slug)), toggled: { [weak panel, weak controller] value in
-                    selection.stickers.removeAll(where: { $0 == slug })
-                    if value {
-                        if selection.stickers.count >= 3 {
-                            if let panel, let controller {
-                                panel.toast(controller, "На карточке помещается не больше трёх наклеек.")
-                                panel.refresh()
-                            }
-                            return
-                        }
-                        selection.stickers.append(slug)
-                    }
-                    apply()
-                })
-            }
-            result.add("cardInfo", .info("Карточка видна в вашем профиле."))
-            return result.rows
-        })
+        return CloudGramCardEditorScreen(context: self.context, walletContext: walletContext)
     }
 
     // MARK: Gifts

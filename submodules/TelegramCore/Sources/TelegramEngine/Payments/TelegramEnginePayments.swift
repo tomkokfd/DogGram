@@ -318,8 +318,33 @@ public extension TelegramEngine {
             return cloudGramOwnCollectibles(accountId: self.account.peerId.toInt64())
         }
 
-        public func cloudGramDecorateCard(stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?) -> Signal<Never, NoError> {
-            return cloudGramSetCard(account: self.account, stickers: stickers, background: background)
+        public func cloudGramDecorateCard(stickers: [StarGift.UniqueGift], background: StarGift.UniqueGift?, placements: [CloudGramCardPlacement]) -> Signal<Never, NoError> {
+            return cloudGramSetCard(account: self.account, stickers: stickers, background: background, placements: placements)
+        }
+
+        /// The gifts on the GRAM card and where they sit; a card saved without a layout gets the fixed places.
+        public var cloudGramCardPlacements: [CloudGramCardPlacement] {
+            let profile = CloudGramStore.shared.profile(peerId: self.account.peerId.toInt64())
+            if let placements = profile?.cardPlacements {
+                return placements
+            }
+            let places: [(x: Double, y: Double, rotation: Double)] = [(83.0, 27.0, 12.0), (64.0, 76.0, -10.0), (87.0, 68.0, 6.0), (47.0, 24.0, -6.0)]
+            var result: [CloudGramCardPlacement] = []
+            for gift in profile?.cardStickers ?? [] {
+                if case let .unique(uniqueGift) = gift, result.count < places.count {
+                    let place = places[result.count]
+                    result.append(CloudGramCardPlacement(slug: uniqueGift.slug, x: place.x, y: place.y, width: 17.0, height: 27.0, rotation: place.rotation, cornerRadius: nil))
+                }
+            }
+            return result
+        }
+
+        /// The gift whose colours the GRAM card takes.
+        public var cloudGramCardBackgroundSlug: String? {
+            if case let .unique(uniqueGift) = CloudGramStore.shared.profile(peerId: self.account.peerId.toInt64())?.cardBackground {
+                return uniqueGift.slug
+            }
+            return nil
         }
 
         public var cloudGramClonePeerId: EnginePeer.Id? {

@@ -114,6 +114,8 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
     private var pendingMenuAction: (gift: WalletContext.Collectible, color: Bool)?
     private var lifecycleObserver: NSObjectProtocol?
     static let maxStickers = 10
+    /// CloudGram: the layout is saved here instead of on Telegram's server, and any gift may colour the card.
+    var commitOverride: (([WalletContext.CardSticker]) -> Void)?
     private static let homeLay: Double = 0.4
     var limitReached: (() -> Void)?
     var tutorialAvailable: ((@escaping (Bool) -> Void) -> Void)?
@@ -743,6 +745,10 @@ final class WalletGiftStickerCoordinator: NSObject, UIGestureRecognizerDelegate 
         guard let address else { return }
         self.placements = WalletContext.CardSticker.validated(self.placements)
         self.pendingCommit = self.placements
+        if let commitOverride = self.commitOverride {
+            commitOverride(self.placements)
+            return
+        }
         self.wallet?.updateCardStickers(self.placements, walletAddress: address)
     }
 
@@ -1282,6 +1288,7 @@ extension WalletGiftStickerCoordinator: WalletCollectibleStickerHost {
 
     fileprivate func styleAvailability(_ gift: WalletContext.Collectible) -> StyleAvailability {
         guard let context = self.context else { return .unavailable }
+        if self.commitOverride != nil { return .allowed }
         let configuration = WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
         guard configuration.cardBackgroundGiftCollections != nil else { return .unavailable }
         return configuration.allowsCardBackground(giftSlug: gift.giftSlug) ? .allowed : .restricted

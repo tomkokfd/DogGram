@@ -57,8 +57,30 @@ public struct CloudGramProfile: Codable, Equatable {
     /// GRAM card decoration: collectibles as stickers, and the one that colours the card.
     public var cardStickers: [StarGift]?
     public var cardBackground: StarGift?
+    public var cardPlacements: [CloudGramCardPlacement]?
 
     public init() {
+    }
+}
+
+/// Where a gift sits on the GRAM card, in the units of Telegram's `MediaArea.Coordinates`.
+public struct CloudGramCardPlacement: Codable, Equatable {
+    public var slug: String
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var rotation: Double
+    public var cornerRadius: Double?
+
+    public init(slug: String, x: Double, y: Double, width: Double, height: Double, rotation: Double, cornerRadius: Double?) {
+        self.slug = slug
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.rotation = rotation
+        self.cornerRadius = cornerRadius
     }
 }
 
@@ -91,6 +113,7 @@ struct CloudGramLocalState: Codable, Equatable {
     var cloneCachedData: Data?
     var cardStickers: [StarGift]?
     var cardBackground: StarGift?
+    var cardPlacements: [CloudGramCardPlacement]?
     var walletOperations: [CloudGramWalletOperation]?
     /// The own profile's pinned gifts in order, real and CloudGram ones alike; nil until the first pin.
     var pinnedReferences: [StarGiftReference]?

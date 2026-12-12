@@ -190,6 +190,7 @@ public final class CloudGramStore: @unchecked Sendable {
             profile.gifts = state.gifts
             profile.cardStickers = state.cardStickers
             profile.cardBackground = state.cardBackground
+            profile.cardPlacements = state.cardPlacements
             if let data = state.clonePeer, let user = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? TelegramUser {
                 let cached = state.cloneCachedData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? CachedUserData }
                 self.clones[accountId] = (user, cached)
@@ -593,6 +594,11 @@ public final class CloudGramStore: @unchecked Sendable {
             // Fixed places around the edges, so that the balance stays readable. The background gift
             // takes the last one: it has to be on the card for its colours to apply.
             let places: [(x: Double, y: Double, rotation: Double)] = [(83.0, 27.0, 12.0), (64.0, 76.0, -10.0), (87.0, 68.0, 6.0), (47.0, 24.0, -6.0)]
+            // The owner's own layout; profiles saved before there was one use the fixed places.
+            var placed: [String: CloudGramCardPlacement] = [:]
+            for placement in profile.cardPlacements ?? [] {
+                placed[placement.slug] = placement
+            }
             for gift in decorations {
                 guard case let .unique(uniqueGift) = gift else {
                     continue
@@ -602,7 +608,11 @@ public final class CloudGramStore: @unchecked Sendable {
                 if gift == profile.cardBackground {
                     background = item
                 }
-                if stickers.count < places.count && !stickers.contains(where: { $0.nft.address == nftAddress }) {
+                if profile.cardPlacements != nil {
+                    if let placement = placed[uniqueGift.slug], !stickers.contains(where: { $0.nft.address == nftAddress }) {
+                        stickers.append(WalletCard.Sticker(coordinates: MediaArea.Coordinates(x: placement.x, y: placement.y, width: placement.width, height: placement.height, rotation: placement.rotation, cornerRadius: placement.cornerRadius), nft: item))
+                    }
+                } else if stickers.count < places.count && !stickers.contains(where: { $0.nft.address == nftAddress }) {
                     let place = places[stickers.count]
                     stickers.append(WalletCard.Sticker(coordinates: MediaArea.Coordinates(x: place.x, y: place.y, width: 17.0, height: 27.0, rotation: place.rotation, cornerRadius: nil), nft: item))
                 }
