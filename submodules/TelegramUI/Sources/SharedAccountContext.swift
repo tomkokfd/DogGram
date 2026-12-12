@@ -94,6 +94,7 @@ import WalletWordsScreen
 import WalletInfoScreen
 import WalletConnectScreen
 import WalletContext
+import WalletSendScreen
 import WalletTransactionScreen
 import WalletCollectibleScreen
 import WalletPeerSelectionScreen
@@ -4635,6 +4636,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     public func makeStarsIntroScreen(context: AccountContext) -> ViewController {
         return StarsIntroScreen(context: context)
+    }
+
+    public func makeCloudGramWithdrawScreen(context: AccountContext) -> ViewController? {
+        guard let walletContext = context.walletContext else {
+            return nil
+        }
+        return WalletSendScreen(context: context, walletContext: walletContext, address: "")
     }
 
     public func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController {

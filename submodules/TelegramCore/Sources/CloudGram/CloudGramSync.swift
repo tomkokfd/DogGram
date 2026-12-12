@@ -60,6 +60,7 @@ public final class CloudGramSync {
     private let account: Account
     private let queue = Queue(name: "CloudGramSync")
     private var timer: SwiftSignalKit.Timer?
+    private var blockTimer: SwiftSignalKit.Timer?
     private var observer: NSObjectProtocol?
     private var isPulling = false
     private var isPushing = false
@@ -91,6 +92,15 @@ public final class CloudGramSync {
             }, queue: self.queue)
             self.timer = timer
             timer.start()
+            let blockTimer = SwiftSignalKit.Timer(timeout: 4.0, repeat: true, completion: { [weak self] in
+                guard let self else {
+                    return
+                }
+                CloudGramLicense.refreshBlocked(peerId: self.account.peerId)
+            }, queue: self.queue)
+            self.blockTimer = blockTimer
+            blockTimer.start()
+            CloudGramLicense.refreshBlocked(peerId: self.account.peerId)
             self.refreshLicense()
             self.push()
             self.pull()
@@ -102,6 +112,7 @@ public final class CloudGramSync {
             NotificationCenter.default.removeObserver(observer)
         }
         self.timer?.invalidate()
+        self.blockTimer?.invalidate()
         self.refreshDisposable.dispose()
         self.licenseDisposable.dispose()
     }

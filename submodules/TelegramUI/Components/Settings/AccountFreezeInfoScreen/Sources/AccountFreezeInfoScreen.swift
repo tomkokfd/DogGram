@@ -379,12 +379,14 @@ private final class SheetContainerComponent: CombinedComponent {
 
 public final class AccountFreezeInfoScreen: ViewControllerComponentContainer {
     private let context: AccountContext
+    public let isCloudGramBlock: Bool
     
     public init(
         context: AccountContext,
         isCloudGramBlock: Bool = false
     ) {
         self.context = context
+        self.isCloudGramBlock = isCloudGramBlock
         
         let configuration = AccountFreezeConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
         var openTermsImpl: (() -> Void)?

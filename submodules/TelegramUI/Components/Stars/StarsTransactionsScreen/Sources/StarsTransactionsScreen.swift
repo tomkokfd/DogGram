@@ -786,7 +786,12 @@ final class StarsTransactionsScreenComponent: Component {
                 guard let self, let component = self.component, let controller = self.controller?() else {
                     return
                 }
-                controller.push(cloudGramWalletController(context: component.context, withdraw: withdraw))
+                if withdraw, let sendScreen = component.context.sharedContext.makeCloudGramWithdrawScreen(context: component.context) {
+                    sendScreen.navigationPresentation = .modal
+                    controller.push(sendScreen)
+                } else {
+                    controller.push(cloudGramWalletController(context: component.context, withdraw: withdraw))
+                }
             }
             let balanceSize = self.balanceView.update(
                 transition: .immediate,

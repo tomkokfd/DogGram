@@ -70,6 +70,16 @@ public extension TelegramEngine {
         }
         
         public func fetchBotPaymentForm(source: BotPaymentInvoiceSource, themeParams: [String: Any]?) -> Signal<BotPaymentForm, BotPaymentFormRequestError> {
+            // CloudGram takes gifts and Premium from its own balance. The server must not be asked about them:
+            // for gifts it can't sell it answers with a "temporarily unavailable" popup.
+            if self.cloudGramIsSandbox {
+                switch source {
+                case .starGift, .starGiftUpgrade, .starGiftTransfer, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .premiumGift:
+                    return .fail(.generic)
+                default:
+                    break
+                }
+            }
             return _internal_fetchBotPaymentForm(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network, source: source, themeParams: themeParams)
         }
         
@@ -329,6 +339,11 @@ public extension TelegramEngine {
         /// Sends a gift for free; it exists only in CloudGram.
         public func cloudGramSendGift(peerId: EnginePeer.Id, gift: StarGift, text: String, entities: [MessageTextEntity], hideName: Bool) -> Signal<Never, NoError> {
             return cloudGramDeliverGift(account: self.account, peerId: peerId, gift: gift, text: text, entities: entities, hideName: hideName)
+        }
+
+        /// Gifts Premium in CloudGram; the Stars are taken from the panel balance by the caller.
+        public func cloudGramSendPremium(peerId: EnginePeer.Id, months: Int32, stars: Int64, text: String, entities: [MessageTextEntity]) -> Signal<Never, NoError> {
+            return cloudGramDeliverPremium(account: self.account, peerId: peerId, months: months, stars: stars, text: text, entities: entities)
         }
 
         public func cloudGramSendDueGifts() -> Signal<Never, NoError> {

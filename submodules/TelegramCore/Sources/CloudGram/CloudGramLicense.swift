@@ -128,6 +128,18 @@ public enum CloudGramLicense {
         }
     }
 
+    /// A light request, repeated every few seconds, so that a block applies while the app is open.
+    public static func refreshBlocked(peerId: EnginePeer.Id) {
+        cloudGramRequest(method: "GET", path: "/v1/status?user=\(peerId.id._internalGetInt64Value())", body: nil, completion: { result in
+            guard let result, let blocked = result["blocked"] as? Bool, blocked != isBlocked(peerId: peerId) else {
+                return
+            }
+            store(["blocked": blocked], peerId: peerId)
+            // Brings back the subscription's end once the block is lifted.
+            let _ = refresh(peerId: peerId).startStandalone()
+        })
+    }
+
     /// Picks up renewals and revocations, and the bot's username.
     public static func refresh(peerId: EnginePeer.Id) -> Signal<Never, NoError> {
         return request(path: "/v1/license", peerId: peerId, code: nil)

@@ -1167,7 +1167,8 @@ final class GiftOptionsScreenComponent: Component {
                         
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
             
-            let isPremiumDisabled = premiumConfiguration.isPremiumDisabled || state.disallowedGifts?.contains(.premium) == true
+            // CloudGram gifts Premium to anyone: nothing is sent to Telegram.
+            let isPremiumDisabled = !component.context.engine.payments.cloudGramIsSandbox && (premiumConfiguration.isPremiumDisabled || state.disallowedGifts?.contains(.premium) == true)
             let isSelfGift = component.peerId == component.context.account.peerId
             let isChannelGift = component.peerId.namespace == Namespaces.Peer.CloudChannel
             
@@ -1512,7 +1513,7 @@ final class GiftOptionsScreenComponent: Component {
                     var itemFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: premiumOptionSize)
                     
                     for product in premiumProducts {
-                        if let _ = product.starsPrice {
+                        if let _ = product.starsPrice, product.giftOption.currency != "XTR" {
                             premiumOptionSize.height = 178.0 + 23.0
                         }
                         
@@ -1542,7 +1543,7 @@ final class GiftOptionsScreenComponent: Component {
                         }
                         
                         var label: String?
-                        if showStarPrice {
+                        if showStarPrice && product.giftOption.currency != "XTR" {
                             if let starsPrice = product.starsPrice {
                                 label = strings.Gift_Options_Premium_OrStars("**#\(presentationStringsFormattedNumber(Int32(starsPrice), environment.dateTimeFormat.groupingSeparator))**").string
                             }
@@ -1917,7 +1918,14 @@ final class GiftOptionsScreenComponent: Component {
                     self.disallowedGifts = disallowedGifts ?? []
                 }
                 if peerId != context.account.peerId {
-                    if availableProducts.isEmpty {
+                    if context.engine.payments.cloudGramIsSandbox {
+                        let prices: [(Int32, Int64, Int?)] = [(3, 1000, nil), (6, 1500, 25), (12, 2500, 37)]
+                        self.premiumProducts = peerId.namespace != Namespaces.Peer.CloudUser ? [] : prices.map { (item: (Int32, Int64, Int?)) -> PremiumGiftProduct in
+                            let (months, stars, discount) = item
+                            let option = CachedPremiumGiftOption(months: months, currency: "XTR", amount: stars, botUrl: "", storeProductId: "cloudgram.premium.\(months)")
+                            return PremiumGiftProduct(giftOption: option, starsGiftOption: option, storeProduct: nil, discount: discount)
+                        }
+                    } else if availableProducts.isEmpty {
                         var premiumProducts: [PremiumGiftProduct] = []
                         for option in premiumOptions {
                             if option.currency == "XTR" {

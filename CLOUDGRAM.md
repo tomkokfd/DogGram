@@ -24,6 +24,11 @@ Triple-tap the Chats tab to open the CloudGram panel. It needs a subscription: a
 Other CloudGram users see the profile (not the Stars balance or sent gift messages). Users of the official app
 see the real Telegram profile.
 
+- «Вывести» opens Telegram's own wallet send screen on the CloudGram GRAM balance; nothing is signed or sent.
+- The market gifts Premium (3, 6, 12 months) for Stars from the CloudGram balance, as a local chat message.
+- The app asks the server about a block every 4 seconds, so the block screen appears without a relaunch.
+- The sandbox never requests Telegram's payment forms for gifts or Premium.
+
 ## Code
 
 - `submodules/TelegramCore/Sources/CloudGram/` — models, store, gift operations and profile sync.

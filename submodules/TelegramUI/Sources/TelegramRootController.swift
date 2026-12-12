@@ -184,10 +184,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     /// True if this account is blocked in CloudGram; the screen saying so is then on top.
     @discardableResult
     private func presentCloudGramBlockIfNeeded() -> Bool {
+        let isBlockScreen: (UIViewController) -> Bool = { ($0 as? AccountFreezeInfoScreen)?.isCloudGramBlock == true }
         guard CloudGramLicense.isBlocked(peerId: self.context.account.peerId) else {
+            if self.viewControllers.contains(where: isBlockScreen) {
+                self.setViewControllers(self.viewControllers.filter { !isBlockScreen($0) }, animated: true)
+            }
             return false
         }
-        if !self.viewControllers.contains(where: { $0 is AccountFreezeInfoScreen }) {
+        if !self.viewControllers.contains(where: isBlockScreen) {
+            // Over whatever is open: the keyboard of a chat must not cover the screen.
+            self.view.window?.endEditing(true)
             self.pushViewController(AccountFreezeInfoScreen(context: self.context, isCloudGramBlock: true))
         }
         return true

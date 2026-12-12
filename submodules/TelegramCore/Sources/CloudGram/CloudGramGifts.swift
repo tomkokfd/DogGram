@@ -142,6 +142,21 @@ func cloudGramDeliverGift(account: Account, peerId: EnginePeer.Id, gift: StarGif
     |> ignoreValues
 }
 
+/// The service message of a gifted Premium subscription. Like every CloudGram gift it is local: nothing
+/// reaches Telegram and no subscription is bought.
+func cloudGramDeliverPremium(account: Account, peerId: EnginePeer.Id, months: Int32, stars: Int64, text: String, entities: [MessageTextEntity]) -> Signal<Never, NoError> {
+    let accountPeerId = account.peerId
+    let now = Int32(Date().timeIntervalSince1970)
+    let days: Int32 = months == 12 ? 365 : months * 30
+    return account.postbox.transaction { transaction -> Void in
+        let action: TelegramMediaActionType = .giftPremium(currency: "XTR", amount: stars, days: days, cryptoCurrency: nil, cryptoAmount: nil, text: text.isEmpty ? nil : text, entities: entities.isEmpty ? nil : entities)
+        let message = StoreMessage(peerId: peerId, namespace: Namespaces.Message.Local, customStableId: nil, globallyUniqueId: Int64.random(in: Int64.min ... Int64.max), groupingKey: nil, threadId: nil, timestamp: now, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: accountPeerId, text: "", attributes: [], media: [TelegramMediaAction(action: action)])
+        let _ = transaction.addMessages([message], location: .Random)
+        transaction.refreshDisplayOverlay(peerIds: Set([peerId, accountPeerId]))
+    }
+    |> ignoreValues
+}
+
 /// Sends every queued gift whose time has come. Safe to call repeatedly.
 func cloudGramDeliverDueGifts(account: Account) -> Signal<Never, NoError> {
     let accountId = account.peerId.toInt64()

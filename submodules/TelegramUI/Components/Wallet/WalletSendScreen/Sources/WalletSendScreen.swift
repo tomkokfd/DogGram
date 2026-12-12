@@ -131,10 +131,18 @@ public protocol WalletSendTransferAnimationController: AnyObject {
 /// form shows a fixed balance (`walletFakeTransferBalance`), and a send closes it as a registered transfer would, with
 /// nothing sent.
 private func walletFakesTransfers(context: AccountContext) -> Bool {
+    if walletUsesCloudGramBalance(context: context) {
+        return true
+    }
     guard context.sharedContext.immediateExperimentalUISettings.fakeWalletTransfers, let data = context.currentAppConfiguration.with({ $0 }).data, let isDev = data["dev"] as? Double, isDev == 1.0 else {
         return false
     }
     return true
+}
+
+/// The GRAM balance is CloudGram's: the form works on it and nothing is sent.
+private func walletUsesCloudGramBalance(context: AccountContext) -> Bool {
+    return context.engine.payments.cloudGramGramBalance != nil
 }
 
 /// The balance a form shows while transfers are faked: 5 041.36 Grams, in nanograms.
@@ -1008,6 +1016,9 @@ private final class WalletSendScreenComponent: Component {
         }
 
         private var feeDisplayState: WalletSendFeeDisplayState {
+            if let component = self.component, walletUsesCloudGramBalance(context: component.context) {
+                return .hidden
+            }
             guard self.amount > 0 else {
                 if case .value? = self.previousFeeDisplayState, let fee = self.lastKnownFee, fee > 0 {
                     return .value(fee)
@@ -1046,6 +1057,9 @@ private final class WalletSendScreenComponent: Component {
         }
 
         private func updateFeePreparation() {
+            if let component = self.component, walletUsesCloudGramBalance(context: component.context) {
+                return
+            }
             guard self.isVisible, self.transferPreviewController == nil,
                   self.commentSessionAvailable, !self.isSubmittingTransfer else { return }
             let request = self.currentFeeRequest
@@ -1578,12 +1592,32 @@ private final class WalletSendScreenComponent: Component {
             guard let controller = self.environment?.controller() as? WalletSendScreen, self.amount > 0, !self.isPreparingTransfer else {
                 return
             }
+            let isCloudGram = walletUsesCloudGramBalance(context: component.context)
+            let amount = self.amount
+            if isCloudGram {
+                guard !self.recipientAddress.isEmpty, amount <= (component.context.engine.payments.cloudGramGramBalance ?? 0) else {
+                    return
+                }
+                self.amountField.endEditing(true)
+                Haptics.hit(0.95)
+            }
             self.isPreparingTransfer = true
             self.amountField.isUserInteractionEnabled = false
             self.requestUpdate(transition: .immediate)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak controller] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + (isCloudGram ? 1.4 : 0.6)) { [weak self, weak controller] in
                 guard let self, let controller else {
                     return
+                }
+                if isCloudGram {
+                    let _ = component.context.engine.payments.cloudGramMoveGram(amount: -amount)
+                    Haptics.hit(0.6)
+                    let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+                    let amountText = formatTonAmountText(amount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 9)
+                    let text = presentationData.strings.baseLanguageCode == "ru" ? "\(amountText) GRAM отправлено." : "\(amountText) GRAM sent."
+                    let navigationController = controller.navigationController as? NavigationController
+                    Queue.mainQueue().after(0.5, { [weak navigationController] in
+                        (navigationController?.topViewController as? ViewController)?.present(UndoOverlayController(presentationData: presentationData, content: .succeed(text: text, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .current)
+                    })
                 }
                 self.closeAfterTransferRegistration(nil, component: component, controller: controller)
             }
@@ -2144,7 +2178,7 @@ private final class WalletSendScreenComponent: Component {
                         }
                     }
                     if let component = self.component, walletFakesTransfers(context: component.context) {
-                        self.walletBalance = walletFakeTransferBalance
+                        self.walletBalance = component.context.engine.payments.cloudGramGramBalance ?? walletFakeTransferBalance
                     } else {
                         self.walletBalance = walletState.balance.currentValue
                     }
@@ -2163,6 +2197,10 @@ private final class WalletSendScreenComponent: Component {
                     self.walletIsLoading = self.walletInfo == nil
                         || walletState.balance.currentValue == nil
                         || (walletState.activeOperation != nil && !isOwnPreparation)
+                    if let component = self.component, walletUsesCloudGramBalance(context: component.context) {
+                        // No wallet is needed: nothing is signed or sent.
+                        self.walletIsLoading = false
+                    }
                     self.currentFiatCurrency = walletState.fiat.selectedCurrency
                     if let rate = walletState.fiat.selectedRate,
                        rate.unitsPerGram.isFinite,
@@ -2944,7 +2982,7 @@ private final class WalletSendScreenComponent: Component {
 
             let sendTitle: String
             let sendTitlePrefix: String?
-            if component.peer == nil {
+            if component.peer == nil && !walletUsesCloudGramBalance(context: component.context) {
                 sendTitle = environment.strings.Wallet_Continue
                 sendTitlePrefix = nil
             } else {
@@ -2977,7 +3015,7 @@ private final class WalletSendScreenComponent: Component {
                 && !self.isResolvingSigningAccess
                 && !self.walletIsLoading
                 && !isInsufficient
-                && self.walletInfo != nil
+                && (self.walletInfo != nil || walletUsesCloudGramBalance(context: component.context))
                 && self.walletBalance != nil
             // The full-width portrait button spans iPhone Duo's side strip; it keeps clear only of a corner block at the
             // bottom. The fixed-width landscape button stays centred with the texts above it.

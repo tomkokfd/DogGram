@@ -545,6 +545,8 @@ private final class GiftSetupScreenComponent: Component {
             let cloudGramPrice: Int64
             if case let .starGift(starGift, _) = component.subject {
                 cloudGramPrice = starGift.price
+            } else if case let .premium(product) = component.subject {
+                cloudGramPrice = product.starsPrice ?? 0
             } else {
                 cloudGramPrice = 0
             }
@@ -556,9 +558,7 @@ private final class GiftSetupScreenComponent: Component {
 
                 if context.engine.payments.cloudGramIsSandbox {
                     var errorText: String?
-                    if case .premium = component.subject {
-                        errorText = "Подарить Premium в CloudGram нельзя: это настоящая покупка."
-                    } else if context.engine.payments.cloudGramIsExpired {
+                    if context.engine.payments.cloudGramIsExpired {
                         errorText = "Подписка CloudGram закончилась. Продлите её или нажмите «Очистить всё» в панели."
                     } else if !context.engine.payments.cloudGramCharge(ton: false, amount: cloudGramPrice) {
                         errorText = "Недостаточно звёзд на балансе CloudGram. Пополните его в панели CloudGram."
@@ -576,11 +576,13 @@ private final class GiftSetupScreenComponent: Component {
                 let completion = component.completion
                 
                 let signal: Signal<SendBotPaymentResult, SendBotPaymentFormError>
-                if component.context.engine.payments.cloudGramIsSandbox, case .starGift = component.subject {
+                if component.context.engine.payments.cloudGramIsSandbox {
                     // CloudGram: the price was taken from the panel balance above; nothing reaches Telegram.
                     if case let .starGift(visualGift, _) = component.subject {
                         // Insert a local outgoing gift bubble into the chat so the visual gift is visible.
                         let _ = component.context.engine.payments.cloudGramSendGift(peerId: peerId, gift: .generic(visualGift), text: textInputText.string, entities: entities, hideName: self.hideName).startStandalone()
+                    } else if case let .premium(product) = component.subject {
+                        let _ = component.context.engine.payments.cloudGramSendPremium(peerId: peerId, months: product.months, stars: product.starsPrice ?? 0, text: textInputText.string, entities: entities).startStandalone()
                     }
                     let visualResult: Signal<SendBotPaymentResult, NoError> = .single(.done(receiptMessageId: nil, subscriptionPeerId: nil, uniqueStarGift: nil))
                     signal = visualResult
@@ -986,6 +988,9 @@ private final class GiftSetupScreenComponent: Component {
             if self.component == nil {
                 if isSelfGift {
                     self.hideName = true
+                }
+                if case .premium = component.subject, component.context.engine.payments.cloudGramIsSandbox {
+                    self.payWithStars = true
                 }
                 
                 if case let .starGift(gift, _) = component.subject, gift.flags.contains(.isAuction), !component.context.engine.payments.cloudGramIsSandbox, let giftAuctionsManager = component.context.giftAuctionsManager {
@@ -1595,7 +1600,8 @@ private final class GiftSetupScreenComponent: Component {
             switch component.subject {
             case let .premium(product):
                 let balance = component.context.starsContext?.currentState?.balance.value ?? 0
-                if let starsPrice = product.starsPrice { //}, balance >= starsPrice {
+                // CloudGram pays with Stars only, so there is nothing to toggle.
+                if let starsPrice = product.starsPrice, !component.context.engine.payments.cloudGramIsSandbox { //}, balance >= starsPrice {
                     let balanceString = presentationStringsFormattedNumber(Int32(balance), environment.dateTimeFormat.groupingSeparator)
                     
                     let starsFooterRawString = environment.strings.Gift_Send_PayWithStars_Info("# \(balanceString)").string
@@ -2283,6 +2289,9 @@ public final class PremiumGiftProduct: Equatable {
     }
     
     public var price: String {
+        if self.storeProduct == nil && self.giftOption.currency == "XTR" {
+            return "# \(presentationStringsFormattedNumber(Int32(clamping: self.giftOption.amount), " "))"
+        }
         return self.storeProduct?.price ?? formatCurrencyAmount(self.giftOption.amount, currency: self.giftOption.currency)
     }
     

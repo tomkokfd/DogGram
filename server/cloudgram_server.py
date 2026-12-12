@@ -6,6 +6,7 @@ GET /v1/profiles?since=N {"rev": int, "items": [{"id": int, "profile": object or
 
 POST /v1/activate        {"code": str, "device": str, "user": int} {"ok": bool, "until": int, "bot": str, "error": str}
 POST /v1/license         {"device": str, "user": int}              {"ok": true, "until": int, "blocked": bool, "bot": str}
+GET /v1/status?user=N    {"ok": true, "blocked": bool}             asked every few seconds, so a block applies at once
 
 The first publisher of an id binds it to its token.
 """
@@ -26,7 +27,7 @@ DB_PATH = os.environ.get("CLOUDGRAM_DB", "cloudgram.db")
 MAX_BODY = 1_500_000
 PAGE_BYTES = 3_000_000
 MAX_PROFILES = 5000
-REQUESTS_PER_MINUTE = 120
+REQUESTS_PER_MINUTE = 240
 
 lock = threading.Lock()
 slots = threading.BoundedSemaphore(8)
@@ -73,6 +74,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/v1/status":
+            if not self.allowed():
+                return
+            try:
+                user = int(parse_qs(url.query).get("user", [""])[0])
+                assert 0 < user < 2 ** 63
+            except (ValueError, AssertionError):
+                return self.reply(400, {"error": "user"})
+            return self.reply(200, {"ok": True, "blocked": cloudgram_db.banned(database(), user)})
         if url.path != "/v1/profiles":
             return self.reply(404, {"error": "path"})
         if not self.allowed():

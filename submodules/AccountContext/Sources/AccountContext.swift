@@ -1696,6 +1696,8 @@ public protocol SharedAccountContext: AnyObject {
     func makeStarsGiveawayBoostScreen(context: AccountContext, peerId: EnginePeer.Id, boost: ChannelBoostersContext.State.Boost) -> ViewController
     func makeStarsIntroScreen(context: AccountContext) -> ViewController
     func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController
+    /// CloudGram: Telegram's own send form working on the CloudGram balance; nil without a wallet context.
+    func makeCloudGramWithdrawScreen(context: AccountContext) -> ViewController?
     func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController
     func makeWalletReceiveScreen(context: AccountContext, address: String, isOwnWallet: Bool) -> ViewController
     func makeWalletReceiveScreen(context: AccountContext, address: String, appeared: @escaping () -> Void) -> ViewController
@@ -2324,6 +2326,10 @@ public extension SharedAccountContext {
 }
 
 public extension SharedAccountContext {
+    func makeCloudGramWithdrawScreen(context: AccountContext) -> ViewController? {
+        return nil
+    }
+
     func makeWalletScreen(context: AccountContext) -> ViewController {
         return self.makeWalletScreen(context: context, opensCollectibles: false)
     }
