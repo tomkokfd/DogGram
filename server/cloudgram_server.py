@@ -159,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
             db = database()
             bot = cloudgram_db.setting(db, "bot_username")
             if self.path == "/v1/license":
+                cloudgram_db.connected(db, digest, user)
                 return self.reply(200, {"ok": True, "until": cloudgram_db.device_until(db, digest), "bot": bot})
             until, error = cloudgram_db.activate(db, code.strip().upper(), digest, user)
             if error:

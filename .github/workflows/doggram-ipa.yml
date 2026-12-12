@@ -144,6 +144,7 @@ jobs:
             --bazelUserRoot="/private/var/tmp/_bazel_doggram" \
             --cacheDir="$DOGGRAM_CACHE_DIR" \
             build \
+            --continueOnError \
             --configurationPath=build-system/doggram-local-configuration.json \
             --codesigningInformationPath=build-system/doggram-verification-signing \
             --configuration="$BUILD_CONFIGURATION" \

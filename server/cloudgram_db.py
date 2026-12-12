@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS invoices (
     plan TEXT NOT NULL, amount TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active'
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (device TEXT NOT NULL, user INTEGER NOT NULL, first INTEGER NOT NULL, PRIMARY KEY (device, user));
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, device TEXT NOT NULL, user INTEGER NOT NULL,
+    code TEXT, created INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0
+);
 """
 
 _local = threading.local()
@@ -47,6 +52,22 @@ def setting(db, key, default=""):
 
 def set_setting(db, key, value):
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+
+
+# The bot tells the admin about these. Capped, so that made-up requests can't flood the chat.
+MAX_PENDING_EVENTS = 30
+
+
+def add_event(db, kind, device, user, code=None):
+    if db.execute("SELECT COUNT(*) FROM events WHERE sent = 0").fetchone()[0] < MAX_PENDING_EVENTS:
+        db.execute("INSERT INTO events (kind, device, user, code, created) VALUES (?, ?, ?, ?, ?)",
+                   (kind, device, user, code, int(time.time())))
+
+
+def connected(db, device, user):
+    """Remembers an account that runs CloudGram on a device. The first time, the admin hears of it."""
+    if db.execute("INSERT OR IGNORE INTO devices (device, user, first) VALUES (?, ?, ?)", (device, user, int(time.time()))).rowcount:
+        add_event(db, "connect", device, user)
 
 
 def new_code(db, kind, days, owner, payment=None):
@@ -78,6 +99,7 @@ def activate(db, code, device, user):
             until = min(MAX_TIME, max(now, device_until(db, device)) + days * 86400)
             db.execute("UPDATE codes SET device = ?, user = ?, activated = ?, until = ? WHERE code = ?",
                        (device, user, now, until, code))
+            add_event(db, "activate", device, user, code)
         elif until <= now:
             return None, "expired"
         return device_until(db, device), None

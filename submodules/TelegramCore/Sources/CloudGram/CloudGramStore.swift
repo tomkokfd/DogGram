@@ -524,7 +524,11 @@ public final class CloudGramStore: @unchecked Sendable {
             result = result.withUpdatedBusinessLocation(other.businessLocation)
             result = result.withUpdatedStarRating(other.starRating)
             result = result.withUpdatedStarGiftsCount(other.starGiftsCount)
-            result = result.withUpdatedPersonalChannel(other.personalChannel)
+            if case let .known(channel) = other.personalChannel {
+                result = result.withUpdatedPersonalChannel(channel)
+            } else {
+                result = result.withUpdatedPersonalChannel(nil)
+            }
             result = result.withUpdatedSavedMusic(other.savedMusic)
             result = result.withUpdatedVerification(other.verification)
         }

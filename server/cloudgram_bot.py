@@ -419,6 +419,81 @@ def admin_input(message):
     show(ADMIN, admin_home())
 
 
+# MARK: Notifications for the admin
+
+def person(user_id):
+    """A clickable name. Telegram only tells a bot the name of somebody who has written to it."""
+    database = db()
+    row = database.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+    name, username = row[0] if row else "", ""
+    try:
+        chat = api("getChat", {"chat_id": user_id})
+        name = " ".join(filter(None, [chat.get("first_name"), chat.get("last_name")])) or name
+        username = chat.get("username", "")
+    except (ApiError, OSError):
+        pass
+    link = f'<a href="tg://user?id={user_id}">{html.escape(name or "Открыть профиль")}</a>'
+    return f"{link} (@{html.escape(username)})" if username else link
+
+
+def subscription(device, user_id):
+    if user_id == ADMIN:
+        return f"{e('crown')} администратор"
+    until = cloudgram_db.device_until(db(), device)
+    if until >= 2_100_000_000:
+        return f"{e('crown')} навсегда"
+    if until > time.time():
+        return f"{e('check')} активна до {date(until)}"
+    return f"{e('lock')} нет подписки"
+
+
+def event_text(kind, device, user_id, code, created):
+    database = db()
+    accounts = database.execute("SELECT COUNT(DISTINCT user) FROM devices").fetchone()[0]
+    phones = database.execute("SELECT COUNT(DISTINCT device) FROM devices").fetchone()[0]
+    moment = time.strftime("%d.%m.%Y, %H:%M", time.gmtime(created + 3 * 3600))
+    lines = [f"{e('user')} {person(user_id)}", f"{e('info')} ID: <code>{user_id}</code>"]
+    if kind == "activate":
+        title = f"{e('party')} <b>Активирован код CloudGram</b>"
+        row = database.execute("SELECT kind, owner FROM codes WHERE code = ?", (code,)).fetchone()
+        if row:
+            lines.append(f"{e('gift')} {KINDS.get(row[0], row[0])}: <code>{code}</code>")
+            if row[1] not in (user_id, ADMIN):
+                lines.append(f"{e('users')} Код получал: {person(row[1])}")
+    else:
+        title = f"{e('apple')} <b>CloudGram подключён на iPhone</b>"
+    lines.append(f"{e('diamond')} Подписка: {subscription(device, user_id)}")
+    lines.append(f"{e('lock')} Устройство: <code>{device[:8].upper()}</code>")
+    lines.append(f"{e('bell')} {moment} МСК")
+    return (f"{title}\n\n<blockquote>" + "\n".join(lines) + "</blockquote>\n\n"
+            f"{e('users')} Всего аккаунтов: {accounts} · устройств: {phones}")
+
+
+def send_events():
+    database = db()
+    for event_id, kind, device, user_id, code, created in database.execute(
+            "SELECT id, kind, device, user, code, created FROM events WHERE sent = 0 ORDER BY id LIMIT 5").fetchall():
+        rows = [[button("Админка", "gear", data="admin")]]
+        try:
+            call("sendMessage", rows=rows, chat_id=ADMIN, text=event_text(kind, device, user_id, code, created),
+                 parse_mode="HTML", link_preview_options={"is_disabled": True})
+        except ApiError as error:
+            # Not sent yet if the admin hasn't pressed Start; a refused message would be retried forever.
+            if error.code in (401, 403, 429) or "chat not found" in error.description:
+                return
+            print(f"event {event_id}: {error}", file=sys.stderr, flush=True)
+        database.execute("UPDATE events SET sent = 1 WHERE id = ?", (event_id,))
+
+
+def poll_events():
+    while True:
+        time.sleep(3)
+        try:
+            send_events()
+        except Exception:
+            traceback.print_exc()
+
+
 # MARK: Payments
 
 def fulfil(user_id, plan, payment, provider_text):
@@ -689,6 +764,7 @@ def main():
     ])
     quietly("setMyDescription", description="CloudGram — Telegram для iPhone с твоим оформлением. Первая неделя бесплатно.")
     threading.Thread(target=poll_invoices, daemon=True).start()
+    threading.Thread(target=poll_events, daemon=True).start()
     offset = 0
     while True:
         try:
