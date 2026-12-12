@@ -542,6 +542,13 @@ private final class GiftSetupScreenComponent: Component {
                 source = .starGift(hideName: self.hideName, includeUpgrade: self.includeUpgrade, peerId: peerId, giftId: starGift.id, text: textInputText.string, entities: entities)
             }
             
+            let cloudGramPrice: Int64
+            if case let .starGift(starGift, _) = component.subject {
+                cloudGramPrice = starGift.price
+            } else {
+                cloudGramPrice = 0
+            }
+            
             let proceed = { [weak self] in
                 guard let self else {
                     return

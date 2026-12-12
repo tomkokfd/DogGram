@@ -50,7 +50,7 @@ private struct CloudGramPanelSettings: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         func string(_ key: CodingKeys, unset: [String] = []) -> String {
-            let value = (try? container.decodeIfPresent(String.self, forKey: key)) ?? nil
+            let value: String? = try? container.decodeIfPresent(String.self, forKey: key)
             guard let value, !unset.contains(value) else {
                 return ""
             }
@@ -531,7 +531,7 @@ private final class CloudGramPanel {
                 guard let panel, let controller else {
                     return
                 }
-                panel.actionSheet(controller, ["Major", "Hold", "Выключена"].map { value in
+                panel.actionSheet(controller, ["Major", "Hold", "Выключена"].map { value -> (String, Bool, () -> Void) in
                     return (value, value == "Выключена", { [weak panel] in
                         panel?.update { $0.verification = value }
                     })
@@ -811,11 +811,11 @@ private final class CloudGramPanel {
 
             result.nextSection("ФОН")
             let backgroundGift = gifts.first(where: { $0.slug == selection.background })
-            result.add("background", .disclosure("Фон карточки", backgroundGift.flatMap(name) ?? "Обычный"), action: { [weak panel, weak controller] in
+            result.add("background", .disclosure("Фон карточки", backgroundGift.map(name) ?? "Обычный"), action: { [weak panel, weak controller] in
                 guard let panel, let controller else {
                     return
                 }
-                var options: [(String, Bool, () -> Void)] = gifts.prefix(12).map { gift in
+                var options: [(String, Bool, () -> Void)] = gifts.prefix(12).map { gift -> (String, Bool, () -> Void) in
                     return (name(gift), false, {
                         selection.background = gift.slug
                         apply()
