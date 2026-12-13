@@ -23,6 +23,8 @@ ADMIN = int(os.environ.get("CLOUDGRAM_ADMIN", "5533679637"))
 SUPPORT = os.environ.get("CLOUDGRAM_SUPPORT", "keepsere")
 BANNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner.jpg")
 
+# Where the app is downloaded from; a link or a file sent by the admin replaces it.
+IPA_URL = "https://t.me/clouddgram/2"
 PLANS = {"month": (30, "30 дней"), "forever": (cloudgram_db.FOREVER_DAYS, "Навсегда")}
 DEFAULT_PRICES = {"month": ("250", "4", "350"), "forever": ("650", "10", "900")}
 # Payment keys, entered in the admin panel: (environment variable as a fallback, what the admin is asked for).
@@ -309,6 +311,10 @@ def my_codes(user_id):
     return f"{e('folder')} <b>Мои коды</b>\n\n" + "\n\n".join(lines), rows + [BACK]
 
 
+def ipa_url():
+    return cloudgram_db.setting(db(), "ipa_url", IPA_URL)
+
+
 def install():
     caption = (
         f"{e('apple')} <b>Как установить</b>\n\n"
@@ -321,7 +327,7 @@ def install():
         f"{e('bulb')} С бесплатным Apple ID приложение нужно переподписывать раз в 7 дней."
     )
     rows = [
-        [button("Скачать IPA", "download", data="ipa", style="success")],
+        [button("Скачать IPA", "download", url=ipa_url(), style="success") if ipa_url() else button("Скачать IPA", "download", data="ipa", style="success")],
         [button("Sideloadly", "link", url="https://sideloadly.io")],
         BACK,
     ]
@@ -358,7 +364,10 @@ def admin_home():
     paid = database.execute("SELECT COUNT(*) FROM codes WHERE payment IS NOT NULL").fetchone()[0]
     stars = database.execute("SELECT COALESCE(SUM(CAST(amount AS INTEGER)), 0) FROM invoices WHERE provider = 'stars' AND status = 'paid'").fetchone()[0]
     channel = cloudgram_db.setting(database, "channel") or "выключена"
-    ipa = "загружен" if cloudgram_db.setting(database, "ipa_file_id") else "нет — просто пришлите файл .ipa в этот чат"
+    if ipa_url():
+        ipa = html.escape(ipa_url())
+    else:
+        ipa = "загружен файлом" if cloudgram_db.setting(database, "ipa_file_id") else "нет — пришлите файл .ipa или ссылку t.me в этот чат"
     caption = (
         f"{e('gear')} <b>Админка</b>\n\n"
         f"<blockquote>{e('users')} Пользователей: {users}\n{e('gift')} Пробных кодов: {trials}\n"
@@ -865,7 +874,9 @@ def on_callback(query):
         show(chat_id, (TERMS, [[button("Назад", "back", data="info")]]), message)
     elif data == "ipa":
         file_id = cloudgram_db.setting(db(), "ipa_file_id")
-        if file_id:
+        if ipa_url():
+            quietly("sendMessage", chat_id=chat_id, text=f"Скачать CloudGram: {ipa_url()}")
+        elif file_id:
             call("sendDocument", chat_id=chat_id, document=file_id, caption=f"{e('apple')} CloudGram для iPhone", parse_mode="HTML")
         else:
             quietly("sendMessage", chat_id=chat_id, text=f"Файл скоро появится. Напишите @{SUPPORT}, и вам его пришлют.")
@@ -891,6 +902,7 @@ def on_message(message):
     document = message.get("document")
     if chat_id == ADMIN and document and document.get("file_name", "").lower().endswith(".ipa"):
         cloudgram_db.set_setting(db(), "ipa_file_id", document["file_id"])
+        cloudgram_db.set_setting(db(), "ipa_url", "")
         quietly("sendMessage", chat_id=ADMIN, text="IPA сохранён. Теперь он выдаётся по кнопке «Скачать IPA».")
         return
 
@@ -900,6 +912,9 @@ def on_message(message):
         pending.pop(chat_id, None)
     if chat_id == ADMIN and ADMIN in pending:
         admin_input(message)
+    elif chat_id == ADMIN and re.fullmatch(r"https://t\.me/[A-Za-z0-9_+/]+", text):
+        cloudgram_db.set_setting(db(), "ipa_url", text)
+        quietly("sendMessage", chat_id=ADMIN, text="Ссылка на IPA сохранена.")
     elif command == "/admin" and chat_id == ADMIN:
         show(chat_id, admin_home())
     elif command == "/refund" and chat_id == ADMIN:
